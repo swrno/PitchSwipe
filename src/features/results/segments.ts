@@ -81,10 +81,13 @@ export function buildSegmentView(
     best: i === 0,
   }));
   const maxRate = Math.max(0, ...rows.map((r) => r.joinRate), joinRate(overall.joined, overall.swipers));
+  // Overlapping groups (interests) cannot be merged into one "Other": a swiper in three small groups would be
+  // counted three times, so "Other" could show more swipers than the test has. Small interests are just not shown.
+  const mergeable = !options.overlapping;
   return {
     rows,
-    other: hidden && hiddenVisible ? { ...hidden } : null,
-    otherVisible: hiddenVisible,
+    other: mergeable && hidden && hiddenVisible ? { ...hidden } : null,
+    otherVisible: mergeable && hiddenVisible,
     overall: { ...overall, rate: joinRate(overall.joined, overall.swipers) },
     shown: shown.reduce<Tally>(
       (t, g) => ({ swipers: t.swipers + g.swipers, saidYes: t.saidYes + g.saidYes, joined: t.joined + g.joined }),

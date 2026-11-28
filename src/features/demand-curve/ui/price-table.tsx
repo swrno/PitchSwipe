@@ -23,7 +23,7 @@ export function PriceTable({ data }: { data: DemandCurveData }) {
         <tbody>
           {rows.map((r) => (
             <tr key={r.key} className={cn("border-b border-border", r.isBest && "bg-accent-soft font-semibold")}>
-              <th scope="row" className="px-3 py-3.5 text-left font-semibold">{r.priceLabel}</th>
+              <th scope="row" className="whitespace-nowrap px-3 py-3.5 text-left font-semibold">{r.priceLabel}</th>
               <td className={num}>{r.swipers}</td>
               <td className={num}>{r.saidYes}</td>
               <td className={num}>{r.joined}</td>

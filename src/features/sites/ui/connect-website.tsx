@@ -183,11 +183,24 @@ export function ConnectWebsite({
                 {setup.mark.blocks.map((b) => (
                   <CodeBlock key={b.title ?? b.code} title={b.title}>{b.code}</CodeBlock>
                 ))}
-                {!view.setup?.flags.length ? <p className="mt-2 text-sm text-muted-foreground">Create a test to see its flag name here; this uses an example name.</p> : null}
+                {!view.setup?.flags.length ? <p className="mt-2 text-sm text-muted-foreground">You have no text tests yet, so this uses an example flag name. Create a headline, description, reward or price test to get its real one.</p> : null}
               </>
             ) : (
-              <p className="text-sm text-muted-foreground">Create a test to see its flag name here.</p>
+              <p className="text-sm text-muted-foreground">
+                {view.rows.length > 0
+                  ? "Save your website address above to get the markup. Your tests already have their flag names:"
+                  : "No text tests yet. Create a headline, description, reward or price test and its flag name appears here."}
+              </p>
             )}
+            {!setup && view.rows.length > 0 ? (
+              <ul className="mt-2 space-y-1">
+                {view.rows.map((r) => (
+                  <li key={r.flagName} className="break-all font-mono text-xs text-muted-foreground">
+                    {r.flagName}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </Step>
 
           <Step done={stepDone[2]} n={3} title="Check the connection" last disabled={!view.site}>

@@ -15,6 +15,46 @@ a little for every honest answer.
 [![Deploy](https://img.shields.io/github/actions/workflow/status/swrno/PitchSwipe/deploy.yml?branch=main&style=flat-square&label=deploy&labelColor=c8f35e&color=111111)](https://github.com/swrno/PitchSwipe/actions/workflows/deploy.yml)
 [![Android 7.0 or newer](https://img.shields.io/badge/Android-7.0%2B-111111?style=flat-square&labelColor=c8f35e)](#download)
 
+## How we use Flagsmith
+
+> **Not the same project as the other GitHub repo named PitchSwipe.** That one is a ByteBank hackathon winner. This
+> project is separate and was built for Flagsmith Toggle Wars, Track 01. Source:
+> [github.com/swrno/PitchSwipe](https://github.com/swrno/PitchSwipe).
+
+**Demo video:** *link to be added.* The app's footer shows it once `DEMO_VIDEO_URL` in
+[`src/shared/lib/links.ts`](src/shared/lib/links.ts) is set; it stays empty (and the link stays hidden) until the
+video is public. Put the same URL here then.
+
+Flagsmith is the whole decision engine. The app never picks a winner itself, AI never decides or ships anything,
+and every number comes from Flagsmith's results. The loop: **test on swipers, Flagsmith picks the winner, your real
+site updates through the same flag, with no deploy.**
+
+The five steps, and the Flagsmith API calls each one makes (all in `src/features/flagsmith/`, the only code that talks
+to Flagsmith; full detail in [`src/features/flagsmith/README.md`](src/features/flagsmith/README.md)):
+
+1. **Publish.** Publishing a test creates and starts a Flagsmith experiment.
+   - `POST projects/{p}/features/` creates a multivariate flag whose initial value is the control card.
+   - `POST projects/{p}/features/{f}/mv-options/` adds one option per challenger version.
+   - `GET` or `POST environments/{e}/experiment-metrics/` finds or creates the `reward_claim` and `answer_positive` metrics.
+   - `POST environments/{e}/experiments/`, then `POST .../{id}/start/`, creates and starts the experiment.
+   - If any call fails, the flag is archived and the test runs on a local split that never calls a winner.
+2. **Assign.** Each swiper gets exactly one version: `POST /api/v1/identities/` with a `source` trait, then read the flag's `variant`.
+3. **Exposure and conversions.** Events go to Flagsmith's events endpoint: `$flag_exposure` for each counted answer, then `answer_positive` for a positive answer and `reward_claim` when the reward is claimed. The exposure always goes first, so conversions are matched to the right version.
+4. **Results.** `POST .../{id}/results/refresh/` (at most every 5 minutes), then `GET .../{id}/results/`. A winner is called only with at least 50 identities per card, a 95% chance of being best, and no sample-ratio mismatch.
+5. **Ship, with the founder's approval.** `POST .../{id}/complete/` records the rollout decision, then `PUT featurestates/{id}/` makes the winning text the flag's value for everyone, including the founder's website. Undo `PUT`s the control text back. Archiving a test is `PATCH features/{f}/ {is_archived: true}`.
+
+Founders connect their site with a small snippet that reads the same flag (the Website tab), so the winner goes live
+on their real site, no deploy needed.
+
+### Try it
+
+- **Try as guest:** the swiper sign-in gate has a "Try as guest" entry, so a judge can swipe without making an account.
+- **Simulated traffic:** `scripts/seed/simulate-experiment.mjs` sends simulated swipers through an experiment; run it
+  with `--aa` for an A/A test, where every card says the same thing and no winner should be found. Run it against a
+  test environment, never production, and read the script's header for its flags. (Commands to run; this README
+  makes no claim about their results.)
+- **Live smoke test of the Flagsmith code path:** `node --env-file=.env.local --import ./scripts/register-ts.mjs scripts/flagsmith-lifecycle.mjs --yes --traffic 12`
+
 ## Download
 
 <a href="https://github.com/swrno/PitchSwipe/releases/latest"><img src="docs/images/qr-latest-release.svg" width="144" align="right" alt="QR code that opens the latest PitchSwipe release on GitHub"></a>
@@ -84,7 +124,7 @@ The screenshots were taken from a test account.
 
 ## Privacy
 
-- Founders only ever see totals and groups of 10 or more people, never who answered.
+- Founders only ever see totals and groups of 10 or more people, never who answered, unless the swiper claims a reward: that shares their email with that founder, and only that founder.
 - Accounts use Firebase Authentication; everything else is stored in our own MongoDB database on the server.
 - Voice notes (signed in, verified email) are turned into text by your browser's own speech service, or in the app
   by the phone's own speech service (usually Google's on Android). Only the text is sent to us (and, for the English translation,
@@ -118,7 +158,6 @@ accounts and a real database.
 
 ### Ideas for later
 
-- Create the Flagsmith experiment automatically when a deck is published.
 - Real payouts for swipers, and paid deck packs.
 - Signed Android and iOS releases in the stores.
 

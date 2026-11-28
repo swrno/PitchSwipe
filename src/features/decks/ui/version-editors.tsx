@@ -46,11 +46,14 @@ function RemoveButton({ index, onRemove, show }: { index: number; onRemove: (i: 
 /** Headline, description, reward and price versions: one text box each. */
 export function TextVersions({ form, errors, onVersion, onRemove, canRemove }: EditorProps) {
   const long = form.variable === "description";
-  const placeholder: Record<string, string> = {
-    headline: "Stop chasing payments. Get paid on time.",
-    description: "Say who bought on credit and Voice Khata records it…",
-    reward: "Get 3 months free at launch",
-    price: form.priceMode === "framing" ? "Rs 10 a day" : "Rs 199 / mo",
+  // Neutral, or taken from the founder's own first version: never another product's example text.
+  const first = typeof form.versions[0] === "string" ? form.versions[0].trim().slice(0, 40) : "";
+  const other = (what: string) => (first ? `A different ${what} from “${first}”` : `A different ${what}`);
+  const placeholder: Record<string, (i: number) => string> = {
+    headline: (i) => (i === 0 ? "Your headline" : other("headline")),
+    description: (i) => (i === 0 ? "Your description" : other("description")),
+    reward: (i) => (i === 0 ? "Your launch reward" : other("reward")),
+    price: (i) => (i === 0 ? (form.priceMode === "framing" ? "Your price, as you say it" : "Your price") : form.priceMode === "framing" ? "The same price, worded differently" : "Another price, same unit"),
   };
   return (
     <ul className="space-y-3">
@@ -66,7 +69,7 @@ export function TextVersions({ form, errors, onVersion, onRemove, canRemove }: E
                   aria-label={`Version ${VARIANT_KEYS[i]}`}
                   value={typeof v === "string" ? v : ""}
                   onChange={(e) => onVersion(i, e.target.value)}
-                  placeholder={placeholder[form.variable]}
+                  placeholder={placeholder[form.variable]?.(i)}
                   maxLength={form.variable === "headline" ? LIMITS.headline : form.variable === "description" ? LIMITS.description : form.variable === "reward" ? LIMITS.reward : LIMITS.price}
                 />
                 <ErrorText message={message} />

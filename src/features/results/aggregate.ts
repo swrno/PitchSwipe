@@ -121,6 +121,8 @@ export interface DeckAggregates {
   source: GroupRow[];
   interests: GroupRow[];
   overlap?: InterestOverlap | null;
+  /** Swipers who said yes and did not join the waitlist. */
+  saidYesNotJoined?: number;
 }
 
 export function emptyAggregates(): DeckAggregates {
@@ -192,5 +194,6 @@ export function aggregateSwipes(rows: readonly SwipeRow[], cardKeys: readonly st
     ],
     interests,
     overlap: computeOverlap(rows, interests),
+    saidYesNotJoined: rows.filter((r) => r.saidYes && !r.joined).length,
   };
 }

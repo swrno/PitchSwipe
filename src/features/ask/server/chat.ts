@@ -14,7 +14,7 @@ import { convertToModelMessages, generateText, stepCountIs, streamText, type Lan
 import type { LlmRequest } from "@/shared/lib/ai";
 import { sdkFastModel, sdkModel } from "@/shared/lib/ai/sdk-model";
 
-import { FALLBACK_TEXT, answerFactTable } from "../compose";
+import { FALLBACK_TEXT, NO_DATA_TEXT, answerFactTable } from "../compose";
 import { askMockResponder } from "../mock-planner";
 import { MAX_QUESTION, askInput } from "../prompt";
 import { COMPONENT_NAMES, type AskToolCtx } from "../types";
@@ -59,7 +59,7 @@ export function numberGuard(run: ChatRun, repair?: Repair | null): StreamTextTra
             log: process.env.NODE_ENV === "production" ? undefined : (line) => console.info(`chat: ${line}`),
           });
           controller.enqueue({ type: "text-start", id: part.id });
-          controller.enqueue({ type: "text-delta", id: part.id, text: guarded ? guarded.text : FALLBACK_TEXT });
+          controller.enqueue({ type: "text-delta", id: part.id, text: guarded ? guarded.text : (run.shown ?? 0) > 0 ? FALLBACK_TEXT : NO_DATA_TEXT });
           controller.enqueue(part);
           return;
         }

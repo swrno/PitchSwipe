@@ -4,6 +4,7 @@
  * nothing decides a winner. Every insight is a Lead (spec/05 section 5.10), never a Result.
  */
 import { LIMITS } from "@/shared/lib/limits";
+import { plural } from "@/shared/lib/plural";
 
 import type { InsightView, SaidYesVsActed, SegmentRowView, SegmentView, SourceCardRow } from "./types";
 
@@ -22,11 +23,19 @@ export function multiplePhrase(ratio: number): string {
 
 /* Said yes vs acted ------------------------------------------------------- */
 
-export function saidYesVsActed(total: { swipers: number; saidYes: number; joined: number }): SaidYesVsActed {
+/**
+ * @param notActed swipers who said yes and did NOT join. When unknown it falls back to saidYes - joined,
+ *   which is exact whenever everyone who joined also said yes.
+ */
+export function saidYesVsActed(
+  total: { swipers: number; saidYes: number; joined: number },
+  notActed?: number,
+): SaidYesVsActed {
   const saidYesPct = total.swipers === 0 ? 0 : pct(total.saidYes / total.swipers);
   const joinedPct = total.swipers === 0 ? 0 : pct(total.joined / total.swipers);
   const gapPoints = Math.max(0, saidYesPct - joinedPct);
-  const mostDidNotAct = total.saidYes > 0 && total.joined < total.saidYes / 2;
+  const count = Math.max(0, Math.min(total.saidYes, notActed ?? total.saidYes - total.joined));
+  const mostDidNotAct = total.saidYes > 0 && count > total.saidYes / 2;
   return {
     swipers: total.swipers,
     saidYes: total.saidYes,
@@ -34,7 +43,11 @@ export function saidYesVsActed(total: { swipers: number; saidYes: number; joined
     joined: total.joined,
     joinedPct,
     gapPoints,
-    headline: `${gapPoints} points said yes but did not act.`,
+    notActed: count,
+    headline:
+      count === 0
+        ? "Everyone who said yes also joined."
+        : `${plural(count, "swiper")} said yes but did not join the waitlist.`,
     note: mostDidNotAct
       ? "Most people who say yes do not act. The email is the real signal."
       : "About half or more of the people who said yes also left an email. The email is the real signal.",
@@ -49,7 +62,7 @@ export function locationInsight(view: SegmentView): InsightView | null {
   return {
     title: `${top.label} joins the most`,
     body: `${top.joined} of ${top.swipers} joined (${pct(top.joinRate)}%), ${multiplePhrase(top.joinRate / (view.overall.rate || 1))} the ${pct(view.overall.rate)}% overall. A small group: a lead, not a result.`,
-    lead: `Lead: 1 of ${view.groupCount} state groups, ${top.swipers} swipers. Confirm with a test in ${top.label}.`,
+    lead: `Lead: 1 of ${plural(view.groupCount, "state group")}, ${plural(top.swipers, "swiper")}. Confirm with a test in ${top.label}.`,
   };
 }
 
@@ -78,7 +91,7 @@ export function targetInsight(input: {
   return {
     title,
     body: parts.join(" "),
-    lead: `Lead: ${input.target.swipers} vs ${input.everyone.swipers} swipers. Confirm with a target-users-only test.`,
+    lead: `Lead: ${input.target.swipers} vs ${plural(input.everyone.swipers, "swiper")}. Confirm with a target-users-only test.`,
   };
 }
 
@@ -119,7 +132,7 @@ export function interestsInsight(view: SegmentView): InsightView | null {
   return {
     title: `${top.label}-minded swipers join the most`,
     body: `${top.joined} of ${top.swipers} (${pct(top.joinRate)}%) joined. A ${top.label}-only audience may be worth trying next.`,
-    lead: `Lead: 1 of ${view.groupCount} interest groups, ${top.swipers} swipers. Confirm with a ${top.label}-only test.`,
+    lead: `Lead: 1 of ${plural(view.groupCount, "interest group")}, ${plural(top.swipers, "swiper")}. Confirm with a ${top.label}-only test.`,
   };
 }
 

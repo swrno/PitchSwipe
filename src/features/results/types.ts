@@ -41,6 +41,9 @@ export interface LeaderRow {
   joined: number | null;
   /** Fraction 0 to 1, null when suppressed. */
   claimRate: number | null;
+  /** 90% likely range of the claim rate (always contains `claimRate`), fractions 0 to 1. Null when suppressed. */
+  claimLow: number | null;
+  claimHigh: number | null;
   /** Flagsmith chance this card is best, 0 to 1. Only on the Everyone filter. */
   chanceBest: number | null;
   suppressed: boolean;
@@ -142,7 +145,9 @@ export interface SaidYesVsActed {
   joinedPct: number;
   /** Percentage points between "said yes" and "joined". */
   gapPoints: number;
-  /** "34 points said yes but did not act." */
+  /** Swipers who said yes but did not join the waitlist. */
+  notActed: number;
+  /** "34 swipers said yes but did not join." */
   headline: string;
   note: string;
 }
@@ -213,8 +218,71 @@ export interface AssistantNote {
   minutesAgo: number | null;
 }
 
+/** How much data the test has. Drives "Not enough data yet: X of 50 swipers per card" and its progress bar. */
+export interface EvidenceView {
+  /** Swipers per card needed before a winner can be called (50). */
+  needed: number;
+  /** The smallest card's swiper count. */
+  perCardMin: number;
+  /** Every card has `needed` swipers. */
+  enough: boolean;
+  /** Flagsmith has computed a chance for the challengers (inference is not null). */
+  hasInference: boolean;
+  /** 0 to 1, for the progress bar. */
+  fraction: number;
+  /** "Not enough data yet: 12 of 50 swipers per card", or null when there is enough. */
+  text: string | null;
+  /** "card" or "price". */
+  unit: string;
+}
+
+export interface FlagsmithVariantView {
+  /** Card key ("A") and its label ("Headline A"). */
+  key: string;
+  label: string;
+  isControl: boolean;
+  /** Exposed identities (n). */
+  exposures: number;
+  /** Identities that converted (sum). Null when Flagsmith sent none. */
+  conversions: number | null;
+  /** Chance to beat control, 0 to 1. Null for control or when inference is null. */
+  chanceToWin: number | null;
+  /** Relative lift as a fraction (0.12 = +12%) and its credible interval. Null when inference is null. */
+  lift: number | null;
+  ciLow: number | null;
+  ciHigh: number | null;
+}
+
+/** What Flagsmith itself reports, shown on every test's Results page. */
+export interface FlagsmithPanelView {
+  /** "flagsmith" when the test runs as a Flagsmith experiment, "local" for the local split. */
+  mode: "flagsmith" | "local";
+  flagName: string;
+  experimentId: string | null;
+  /** "Running", "Final", "Completed", "Archived". Null on a local split. */
+  status: string | null;
+  /** The metric Flagsmith decides on. */
+  metric: string;
+  variants: FlagsmithVariantView[];
+  srmPValue: number | null;
+  srmSource: "flagsmith" | "local" | null;
+  srmWarning: boolean;
+  /** Null until Flagsmith has computed results. */
+  computedAt: string | null;
+  /** Dashboard page of the flag (built from non-secret ids). Null when the ids are not configured. */
+  url: string | null;
+  /** True when Flagsmith could not be read just now (configured, but no results came back). */
+  unavailable: boolean;
+  /** Local split only: why (the stored publish failure, or "" when Flagsmith was never configured). */
+  localReason: string;
+}
+
 export interface ResultsPayload {
   deck: DeckMeta;
+  /** The hypothesis the experiment was created with. */
+  hypothesis: string;
+  evidence: EvidenceView;
+  flagsmith: FlagsmithPanelView;
   verdict: VerdictView;
   totals: TotalsView;
   leaderboard: Record<LeaderFilter, LeaderRow[]>;
@@ -231,7 +299,7 @@ export interface ResultsPayload {
 export interface SwitcherItem {
   id: string;
   label: string;
-  /** "Leading · 91% chance best", "Won · 95% sure". */
+  /** "Leading · 91% chance", "Won · 95% chance". */
   statusText: string;
   current: boolean;
 }

@@ -1,9 +1,11 @@
 /** Card labels and the deck switcher text. Pure, client-safe. */
 import { TEST_VARIABLE_LABELS, type TestVariable } from "@/shared/lib/lists";
-import { chancePercent, deckStatusView, type DeckStatusInput } from "@/features/decks/status";
+import { deckStatusView, type DeckStatusInput } from "@/features/decks/status";
+import { parsePrice } from "@/features/decks/price";
 import { deckLabel } from "@/features/decks/views";
 import type { PriceMode } from "@/types";
 
+import { chanceText } from "./labels";
 import type { CardMeta } from "./leaderboard";
 
 /** "Which X is winning" wording per test type. */
@@ -38,6 +40,15 @@ export interface CardSource {
   value: unknown;
 }
 
+/** "200" and "Rs 200/mo" both read "Rs 200 / mo", so a price is never named without its currency. */
+export function priceCardLabel(text: string): string {
+  const parsed = parsePrice(text);
+  if (!parsed) return text;
+  const amount = parsed.amount.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  const unit = parsed.unit.replace("/", "/ ").trim();
+  return unit ? `Rs ${amount} ${unit}` : `Rs ${amount}`;
+}
+
 /** One entry per card, control (first) card first. Price level decks are labelled by their price. */
 export function cardMetas(variable: TestVariable, priceMode: PriceMode | undefined, cards: readonly CardSource[]): CardMeta[] {
   return cards.map((c) => {
@@ -45,19 +56,20 @@ export function cardMetas(variable: TestVariable, priceMode: PriceMode | undefin
     const byPrice = variable === "price" && priceMode === "level" && text !== "";
     return {
       key: c.variantKey,
-      label: byPrice ? text : `${TEST_VARIABLE_LABELS[variable]} ${c.variantKey}`,
+      label: byPrice ? priceCardLabel(text) : `${TEST_VARIABLE_LABELS[variable]} ${c.variantKey}`,
       valueText: text,
     };
   });
 }
 
 /**
- * Status line in the deck switcher: "Won · 95% sure", "Leading · 88% sure"; the deck on screen
- * says "chance best" instead, as in designs 22 and 24.
+ * Status line in the deck switcher: "Won", "Leading · 88% chance", "Live". The same wording on the deck on
+ * screen and on the others. A chance of 0 (Flagsmith has no inference yet) is never shown.
  */
-export function switcherStatusText(deck: DeckStatusInput, current: boolean): string {
+export function switcherStatusText(deck: DeckStatusInput, _current?: boolean): string {
+  void _current;
   const view = deckStatusView(deck);
   const base = view.label.split(" · ")[0];
-  if (deck.chance === undefined || deck.status === "draft" || deck.status === "closed") return base;
-  return `${base} · ${chancePercent(deck.chance)}% ${current ? "chance best" : "sure"}`;
+  if (deck.chance === undefined || deck.chance <= 0 || deck.status === "draft" || deck.status === "closed") return base;
+  return `${base} · ${chanceText(deck.chance)}`;
 }

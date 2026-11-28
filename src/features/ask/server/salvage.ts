@@ -22,6 +22,16 @@ export function sentences(text: string): string[] {
   return text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 }
 
+/** Sentences of `raw` that pass the number check, filled by code, joined; null when none passes. Sync (no repair call). */
+export function salvageSentences(raw: string, table: Table): string | null {
+  const kept: string[] = [];
+  for (const s of sentences(raw)) {
+    const r = checkAndFill(s, table);
+    if (r.ok && r.text) kept.push(r.text);
+  }
+  return kept.length ? kept.join(" ") : null;
+}
+
 export async function guardText(
   raw: string,
   table: Table,
@@ -45,12 +55,8 @@ export async function guardText(
     }
   }
 
-  const kept: string[] = [];
-  for (const s of sentences(raw)) {
-    const r = checkAndFill(s, table);
-    if (r.ok && r.text) kept.push(r.text);
-  }
-  return kept.length ? { text: kept.join(" "), how: "salvaged" } : null;
+  const salvaged = salvageSentences(raw, table);
+  return salvaged ? { text: salvaged, how: "salvaged" } : null;
 }
 
 /** The repair prompt. Short on purpose: it runs on the fast model with a small token budget. */

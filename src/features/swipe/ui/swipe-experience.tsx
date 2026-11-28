@@ -4,11 +4,11 @@ import { IconTile } from "@/shared/ui/icon";
 import * as React from "react";
 import Link from "next/link";
 import { AnimatePresence, motion, useMotionValue, useMotionValueEvent, useReducedMotion, useSpring, useTransform, type MotionValue } from "framer-motion";
-import { AlertTriangle, CheckCircle2, ChevronLeft, Heart, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronLeft, Heart, Layers, RotateCcw, X } from "lucide-react";
 import { haptic } from "@/shared/lib/feel/haptics";
 import { SPRING_SNAPPY } from "@/shared/lib/feel/motion";
 import { announceBalance } from "@/shared/lib/feel/wallet-events";
-import { Button } from "@/shared/ui/button";
+import { Button, buttonVariants } from "@/shared/ui/button";
 import { AuthProvider, useAuth } from "@/features/auth/ui/provider";
 import type { Industry } from "@/shared/lib/lists";
 import { fetchNextCard, getSwiperGuid, sendAnswer, type Fetcher } from "@/features/swipe/ui/client";
@@ -22,10 +22,12 @@ import { AnswerReceiptStrip, type AnswerReceipt } from "./answer-handoff";
 import { DeckCard, LangFont, ProductTile, ACCENT_VAR, scriptStyle } from "./deck-card";
 import { SwipeHome } from "./swipe-home";
 import { creditWalletRequest } from "@/features/claims/ui/client";
+import { ClaimCardBack } from "@/features/claims/ui/claim-card-back";
+import { canClaim } from "@/features/claims/rules";
 import { qualityCheckEnabled } from "@/features/quality/switch";
 import { Skeleton, SkeletonText } from "@/shared/ui/skeleton";
 
-type Phase = "home" | "loading" | "card" | "saving" | "empty";
+type Phase = "home" | "loading" | "card" | "saving" | "claim" | "empty";
 
 const SWIPE_DISTANCE = 110;
 
@@ -45,6 +47,19 @@ export function SwipeExperience(props: SwipeExperienceProps) {
 }
 
 
+/** Signed in: the SDK's authFetch. Still checking: the saved ID token. Otherwise a guest. */
+function pickFetcher(signedIn: Fetcher | null, earlyToken: string | undefined): Fetcher {
+  if (signedIn) return signedIn;
+  if (earlyToken) {
+    return (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("authorization", `Bearer ${earlyToken}`);
+      return fetch(input, { ...init, headers });
+    };
+  }
+  return (input, init) => fetch(input, init);
+}
+
 function splitQuestion(question: string): [string, string | null] {
   const words = question.trim().split(/\s+/);
   if (words.length < 4) return [question.trim(), null];
@@ -53,11 +68,17 @@ function splitQuestion(question: string): [string, string | null] {
 }
 
 function Experience({ mode, firstSlug }: SwipeExperienceProps) {
-  const { user, authFetch, loading: authLoading } = useAuth();
-  const fetcher = React.useMemo<Fetcher>(
-    () => (user ? authFetch : (input, init) => fetch(input, init)),
-    [user, authFetch],
-  );
+  const { user, authFetch, loading: authLoading, configured, cachedSession } = useAuth();
+  // While Firebase is still checking the saved sign-in (seconds on a hard load), the ID token it saved already says who
+  // this is: call the API with it right away instead of waiting. Same uid as `user` will have, so the card's token fits.
+  const early = authLoading && !user ? cachedSession : null;
+  const earlyToken = early?.token;
+  const signedInFetch = user ? authFetch : null;
+  const fetcher = React.useMemo<Fetcher>(() => pickFetcher(signedInFetch, earlyToken), [signedInFetch, earlyToken]);
+  // The identity to serve cards to now: the settled user, the saved session, or a guest. Undefined while the saved
+  // session is still being read (a few ms), so a link card is never served to the wrong identity.
+  const identityReady = !authLoading || !configured || cachedSession !== undefined;
+  const identity = user ? user.uid : early ? early.uid : null;
 
   const [phase, setPhase] = React.useState<Phase>(mode === "link" ? "loading" : "home");
   const [card, setCard] = React.useState<CardView | null>(null);
@@ -65,6 +86,9 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
   const [receipt, setReceipt] = React.useState<AnswerReceipt | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
+  // The yes the card back is asking to claim, and whether the link opened on a deck this swiper already answered.
+  const [claimFor, setClaimFor] = React.useState<{ card: CardView; result: SubmitSuccess; autoOpen: boolean } | null>(null);
+  const [alreadyAnswered, setAlreadyAnswered] = React.useState(false);
   const [exitDir, setExitDir] = React.useState<1 | -1>(1);
   const receiptCount = React.useRef(0);
   // The balance the server returned with the last credit, shown until a newer wallet read replaces it.
@@ -94,10 +118,14 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
 
   // Who the shown card was served to (uid, or null for a guest). Its token only verifies for that same swiper.
   const loadedAs = React.useRef<string | null | undefined>(undefined);
+  // A card served on the saved session that the API refused (revoked or expired token): ask again once sign-in settles.
+  const retryOnSettle = React.useRef(false);
   const load = React.useCallback(async () => {
-    loadedAs.current = user?.uid ?? null;
+    loadedAs.current = identity;
+    const usedEarly = authLoading && !user && identity !== null;
     setPhase("loading");
     setLoadError(null);
+    setAlreadyAnswered(false);
     try {
       const res = await fetchNextCard(fetcher, {
         swiperGuid: getSwiperGuid(),
@@ -109,6 +137,7 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
       if (!res.card) {
         pendingLink.current = undefined;
         setCard(null);
+        setAlreadyAnswered(res.reason === "answered");
         setPhase("empty");
         return;
       }
@@ -117,10 +146,21 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
       setLocked(true);
       setPhase("card");
     } catch (e) {
+      if (usedEarly) {
+        retryOnSettle.current = true; // keep the skeleton; the settled identity asks again
+        loadedAs.current = undefined;
+        return;
+      }
       setLoadError(e instanceof Error ? e.message : "Could not load the next idea.");
       setPhase(mode === "link" ? "empty" : "home");
     }
-  }, [fetcher, mode, user?.uid]);
+  }, [fetcher, mode, identity, authLoading, user]);
+
+  React.useEffect(() => {
+    if (authLoading || !retryOnSettle.current) return;
+    retryOnSettle.current = false;
+    void load();
+  }, [authLoading, load]);
 
   // Signed in or out while a card is on screen: its token belongs to the old identity, so fetch a fresh card.
   React.useEffect(() => {
@@ -128,14 +168,15 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
     if (loadedAs.current !== (user?.uid ?? null)) void load();
   }, [authLoading, phase, user?.uid, load]);
 
-  // A personal link opens straight on its deck, but only once sign-in has settled: the served token is bound to the
-  // swiper (guest or signed-in). Loading as a guest and answering signed in would make the answer "no longer valid".
+  // A personal link opens straight on its deck, as soon as we know who is looking: the settled sign-in, or the session
+  // Firebase saved (read in a few ms). The served token is bound to the swiper (guest or signed-in); if the settled
+  // sign-in disagrees with what we assumed, the effect above fetches a fresh card for the right identity.
   React.useEffect(() => {
-    if (mode === "link" && !started.current && !authLoading) {
+    if (mode === "link" && !started.current && identityReady) {
       started.current = true;
       void load();
     }
-  }, [mode, load, authLoading]);
+  }, [mode, load, identityReady]);
 
   // The card is on screen: start the dwell clock and the 2 s answer lock.
   React.useEffect(() => {
@@ -180,12 +221,32 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
           if (credited.earnedRs > 0) setBump({ id: receiptCount.current + 1, earnedRs: credited.earnedRs });
         }
       }
+      // A counted yes turns the card over to "Claim <reward>?" and waits for Claim or Skip: no timer.
+      if (result && canClaim(result)) {
+        setClaimFor({ card: answered, result, autoOpen: options?.claim === true });
+        setPhase("claim");
+        return;
+      }
       receiptCount.current += 1;
-      setReceipt({ id: receiptCount.current, card: answered, result, error, openClaim: options?.claim === true });
-      // No pop-up between cards: the next idea comes straight away; the strip offers claim and comment.
+      setReceipt({ id: receiptCount.current, card: answered, result, error });
+      // No pop-up between cards: the next idea comes straight away; the strip offers comment.
       await load();
     },
     [phase, card, locked, sheetOpen, fetcher, load],
+  );
+
+  // Claim or Skip on the card back: show what happened in the strip, then the next idea.
+  const finishClaim = React.useCallback(
+    async (claimed: boolean) => {
+      const pending = claimFor;
+      setClaimFor(null);
+      if (pending) {
+        receiptCount.current += 1;
+        setReceipt({ id: receiptCount.current, card: pending.card, result: pending.result, error: null, claimed });
+      }
+      await load();
+    },
+    [claimFor, load],
   );
 
   // Arrow keys answer on the web layout.
@@ -205,10 +266,6 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
     void load();
   }
 
-  if (phase === "home") {
-    return <SwipeHome onStart={start} starting={false} error={loadError} wallet={wallet} signedIn={signedIn} />;
-  }
-
   const strip = (
     <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar-height)+0.75rem)] z-40 flex justify-center px-3 md:bottom-6 md:pl-[var(--sidebar-width)] md:pr-[var(--chat-width,0px)]">
       <AnimatePresence>
@@ -219,19 +276,56 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
     </div>
   );
 
+  // The strip is always the first child of the same fragment, so it keeps its state (an open comment sheet, its timer)
+  // when the screen behind it changes: the next idea loading must never close it.
+  const wrap = (content: React.ReactNode) => (
+    <>
+      {strip}
+      {content}
+    </>
+  );
+
+  if (phase === "home") {
+    return wrap(
+      <SwipeHome
+        onStart={start}
+        starting={false}
+        error={loadError}
+        wallet={wallet}
+        signedIn={signedIn}
+        authSettled={!authLoading}
+      />,
+    );
+  }
+
   if ((phase === "loading" || phase === "saving") && !card) {
-    return (
+    return wrap(
       <div className="mx-auto max-w-md pt-2" role="status" aria-label="Finding an idea">
         <span className="sr-only">Finding an idea…</span>
         <CardSkeleton />
-      </div>
+      </div>,
     );
   }
 
   if (phase === "empty") {
-    return (
-      <>
-      {strip}
+    if (alreadyAnswered) {
+      return wrap(
+        <div className="mx-auto max-w-md space-y-4 py-10 text-center">
+          <IconTile icon={CheckCircle2} className="mx-auto" />
+          <h1 className="text-3xl">You already answered this one.</h1>
+          <p className="text-muted-foreground">Your answer is already with the founder. One answer per idea keeps the test fair.</p>
+          <div className="flex flex-col items-center gap-3 pt-2">
+            <Link href="/swipe" className={cn(buttonVariants({ size: "lg" }), "w-full max-w-xs")}>
+              <Layers /> Swipe more ideas
+            </Link>
+            <Link href="/products" className="text-sm font-semibold underline underline-offset-4">
+              Test your own idea
+            </Link>
+          </div>
+        </div>,
+      );
+    }
+    return wrap(
       <div className="mx-auto max-w-md space-y-4 py-10 text-center">
         <IconTile icon={loadError ? AlertTriangle : CheckCircle2} className="mx-auto" />
         <h1 className="text-3xl">{loadError ? "Something went wrong." : "That is every idea for now."}</h1>
@@ -253,27 +347,27 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
             </button>
           ) : null}
         </div>
-      </div>
-      </>
+      </div>,
     );
   }
 
-  if (!card) return null;
+  if (!card) return wrap(null);
 
   const [q1, q2] = splitQuestion(card.question);
   const accent = ACCENT_VAR[card.product.accent];
   const showing = phase === "card";
+  const claiming = phase === "claim" && claimFor !== null;
   const interactive = showing && !locked && !sheetOpen;
+  const verified = configured ? user?.emailVerified === true : false;
 
-  return (
+  return wrap(
     <div
       data-hide-brand-bar
-      aria-busy={!showing}
+      aria-busy={!showing && !claiming}
       className="-mb-[1.625rem] md:mb-0 md:mx-auto md:grid md:min-h-[calc(100dvh-var(--tabbar-height)-8rem)] md:max-w-5xl md:grid-cols-[minmax(0,1fr)_30rem] md:items-center md:gap-16"
     >
-      {strip}
       {/* Web: founder line, the big question and the key hints. Faded while the next idea loads. */}
-      <aside className={cn("hidden transition-opacity duration-200 md:block", !showing && "opacity-30")} lang={card.lang}>
+      <aside className={cn("hidden transition-opacity duration-200 md:block", !showing && !claiming && "opacity-30")} lang={card.lang}>
         <LangFont lang={card.lang} />
         <div className="flex items-center gap-3 text-base">
           <ProductTile card={card} className="md:size-11 md:rounded-lg" />
@@ -296,7 +390,9 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
           </span>
         </h1>
         <p className="mt-6 max-w-md text-lg leading-relaxed text-muted-foreground" lang="en">
-          {card.source === "link"
+          {card.ownTest
+            ? "This is your own test, so your answer is kept out of the results. Nothing is sent to Flagsmith."
+            : card.source === "link"
             ? "Read the card and decide. Your answer goes straight to the founder who shared this link. Link answers are not verified or paid."
             : card.paid
               ? `Read the card and decide. This is a paid card: you earn ${formatRs(card.paidRs)} if you read it for at least 2 seconds, whichever answer you pick.`
@@ -329,7 +425,19 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
           <StackPeeks progress={dragProgress} />
           {/* The answered card flies off while the loading card takes its place (popLayout lifts the leaving card out of the flow). */}
           <AnimatePresence custom={exitDir} mode="popLayout" initial={false}>
-            {showing ? (
+            {claiming && claimFor ? (
+              <ClaimCardBack
+                key={claimFor.result.responseId}
+                card={claimFor.card}
+                result={claimFor.result}
+                fetcher={fetcher}
+                swiperGuid={getSwiperGuid()}
+                email={configured ? (user?.email ?? undefined) : undefined}
+                verified={verified}
+                autoOpen={claimFor.autoOpen}
+                onDone={(claimed) => void finishClaim(claimed)}
+              />
+            ) : showing ? (
               <DraggableCard
                 key={card.cardId}
                 card={card}
@@ -348,11 +456,11 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
           </AnimatePresence>
         </div>
 
-        <div className={cn("mt-2 transition-opacity duration-200 md:hidden", !showing && "opacity-0")}>
+        <div className={cn("mt-2 transition-opacity duration-200 md:hidden", !showing && "opacity-0", claiming && "hidden")}>
           <Banner card={card} />
         </div>
         {/* Phone: the question and the answer bar stay visible above the tab bar on short screens. */}
-        <div className="sticky bottom-[var(--tabbar-height)] z-20 -mx-4 mt-1 bg-background/95 px-4 pb-0 pt-2 backdrop-blur md:static md:mx-0 md:mt-8 md:bg-transparent md:p-0 md:backdrop-blur-none">
+        <div className={cn("sticky bottom-[var(--tabbar-height)] z-20 -mx-4 mt-1 bg-background/95 px-4 pb-0 pt-2 backdrop-blur md:static md:mx-0 md:mt-8 md:bg-transparent md:p-0 md:backdrop-blur-none", claiming && "hidden")}>
           <p
             className={cn("text-center text-[1.0625rem] font-extrabold leading-tight tracking-tight transition-opacity duration-200 md:hidden", !showing && "opacity-0")}
             style={scriptStyle(card.lang)}
@@ -364,11 +472,11 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
             <AnswerButtons card={card} locked={!interactive} onAnswer={(c) => void answer(c)} />
           </div>
         </div>
-        <div className="mt-4 hidden md:block">
+        <div className={cn("mt-4 hidden md:block", claiming && "md:hidden")}>
           <Banner card={card} />
         </div>
       </div>
-    </div>
+    </div>,
   );
 }
 
@@ -520,6 +628,13 @@ function DraggableCard({
 
 /** Paid / unpaid / link banner under the card (designs phone 34 and 40). */
 function Banner({ card }: { card: CardView }) {
+  if (card.ownTest) {
+    return (
+      <div className="rounded-xl bg-muted px-3 py-2 text-center text-[0.8125rem] leading-snug text-muted-foreground md:px-4 md:py-3 md:text-base md:leading-normal" lang="en">
+        <span className="font-bold text-foreground">Your own test. Not counted.</span> You and your co-founders stay out of the results.
+      </div>
+    );
+  }
   if (card.source === "link") {
     return (
       <div className="rounded-xl bg-muted px-3 py-2 text-center text-[0.8125rem] leading-snug text-muted-foreground md:px-4 md:py-3 md:text-base md:leading-normal" lang="en">

@@ -28,9 +28,10 @@ import {
   type WizardForm,
 } from "@/features/decks/wizard";
 import type { ProductRecord } from "@/features/decks/views";
+import { placeholderName } from "@/features/decks/idea";
 import { TEST_VARIABLES, TEST_VARIABLE_LABELS, type TestVariable } from "@/shared/lib/lists";
 import { cn } from "@/shared/lib/utils";
-import { AiPreviewSheet } from "./ai-preview-sheet";
+import { PublishProgress, type PublishOutcome } from "./publish-progress";
 import { IdeaStep, ProductChoice, type IdeaResult } from "./idea-step";
 import { api, ApiError, errorFor } from "./api";
 import { CardPreview } from "./card-preview";
@@ -74,7 +75,7 @@ function applyIdea(form: WizardForm, d: IdeaResult["draft"]): WizardForm {
 /**
  * F4 New deck (phone 05..11, web 07..13): choose ONE variable, write 2 to 3
  * versions, review the locked "Same on every card" fields, preview the card,
- * then Save draft / Test with AI personas / Publish. The server re-checks every
+ * then Save draft / Publish. The server re-checks every
  * rule (src/features/decks); this screen only guides.
  */
 export function DeckWizard({ productId, draftId, startWithIdea = false }: Props) {
@@ -87,13 +88,13 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
   const [busy, setBusy] = React.useState<"draft" | "publish" | "ai">();
   const [previewIndex, setPreviewIndex] = React.useState(0);
   const reduceMotion = useReducedMotion();
-  const [aiOpen, setAiOpen] = React.useState(false);
+  const [outcome, setOutcome] = React.useState<PublishOutcome>();
   const [changing, setChanging] = React.useState(false);
   const [editingShared, setEditingShared] = React.useState(false);
   const [uploadError, setUploadError] = React.useState<string>();
   const [stage, setStage] = React.useState<"idea" | "choose" | "wizard">(startWithIdea ? "idea" : "wizard");
   const [idea, setIdea] = React.useState<IdeaResult>();
-  const [published, setPublished] = React.useState<{ id: string; slug: string; copied?: boolean }>();
+  const [published, setPublished] = React.useState<{ id: string; slug: string; copied?: boolean } & Partial<PublishOutcome>>();
   const [ideaApplied, setIdeaApplied] = React.useState(false);
 
   // Pre-fill the wizard once the form exists (it can still be loading in MongoDB mode): state adjusted during render.
@@ -106,13 +107,13 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
   const [createError, setCreateError] = React.useState<string>();
 
   /** Creates a product from the AI draft (name, industry, target user), then continues the wizard on it. */
-  async function createFromIdea(r: IdeaResult) {
+  async function createFromIdea(r: IdeaResult, name: string) {
     setCreating(true);
     setCreateError(undefined);
     try {
       const p = await api<ProductRecord>("/api/products", {
         method: "POST",
-        body: { name: r.draft.name || "New product", industry: r.draft.industry, targetUsers: [r.draft.audience], audience: { who: "everyone", states: [], interests: [] } },
+        body: { name, industry: r.draft.industry, targetUsers: [r.draft.audience], audience: { who: "everyone", states: [], interests: [] } },
       });
       setProducts((list) => [...(list ?? []), p]);
       setIdeaApplied(true);
@@ -157,9 +158,8 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
         onSkip={() => setStage("wizard")}
         onDrafted={(r) => {
           setIdea(r);
-          // A product exists (or may still be loading): ask which one. No product: create it from the draft.
-          if (products && products.length === 0) void createFromIdea(r);
-          else setStage("choose");
+          // Always confirm the product: pick an existing one, or name a new one (the draft's name is only a suggestion).
+          setStage("choose");
         }}
       />
     );
@@ -168,8 +168,16 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
   if (stage === "choose" && idea) {
     if (!products) return <WizardPageSkeleton />;
     const current = products.find((p) => p.id === form?.productId) ?? products.find((p) => p.id === productId) ?? products[0];
-    if (!current) return <WizardPageSkeleton />;
-    return <ProductChoice draft={idea.draft} current={current} busy={creating} error={createError} onUseCurrent={() => setStage("wizard")} onCreate={() => void createFromIdea(idea)} />;
+    return (
+      <ProductChoice
+        draft={idea.draft}
+        current={current}
+        busy={creating}
+        error={createError}
+        onUseCurrent={() => setStage("wizard")}
+        onCreate={(name) => void createFromIdea(idea, name)}
+      />
+    );
   }
 
   if (!products)
@@ -190,7 +198,7 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
         <PageHeader icon="newTest" title="New test" description="A test lives inside a product." className="mb-0" />
         <Notice>A test lives inside a product. Create your first product, then come back.</Notice>
         <Link href="/products/new" className="inline-flex h-12 items-center rounded-xl bg-primary px-6 font-semibold text-primary-foreground">
-          New product
+          Create a product
         </Link>
       </div>
     );
@@ -227,7 +235,11 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
       setDeckId(saved._id);
       setDeckStatus(saved.status);
       if (publish) {
-        setPublished({ id: saved._id, slug: saved.slug });
+        const result: PublishOutcome = { onFlagsmith: Boolean(saved.experimentId) && !saved.flagsmithError, flagName: saved.flagName, flagsmithError: saved.flagsmithError };
+        // Show every step done and what really happened for a moment, then move on.
+        setOutcome(result);
+        await new Promise((r) => setTimeout(r, 1100));
+        setPublished({ id: saved._id, slug: saved.slug, ...result });
         return;
       }
       setMessage({ tone: "ok", text: "Draft saved. Nothing is live. Find it under Drafts on My tests." });
@@ -240,6 +252,7 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
       } else setMessage({ tone: "error", text: "Could not save. Try again." });
     } finally {
       setBusy(undefined);
+      setOutcome(undefined);
     }
   }
 
@@ -330,6 +343,12 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
           <p className="text-muted-foreground">
             Results appear as people swipe, and we tell you when a winner is clear. Share your link to get the first swipes.
           </p>
+          <p className="flex items-start justify-center gap-2 text-sm text-muted-foreground">
+            <Flag aria-hidden className="mt-0.5 size-4 shrink-0 text-accent" />
+            {published.onFlagsmith
+              ? `Flagsmith experiment running${published.flagName ? ` on flag ${published.flagName}` : ""}.`
+              : `Not running on Flagsmith${published.flagsmithError ? ` (${published.flagsmithError})` : ""}. This test uses a local split and will not call a winner.`}
+          </p>
           <p className="break-all rounded-lg bg-muted px-3 py-2 text-sm">{link}</p>
           <div className="flex flex-col gap-2">
             <button
@@ -374,7 +393,7 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
         }
         actions={
           <div className="hidden gap-2 md:flex">
-            <ActionButtons busy={busy} locked={locked} onDraft={() => submit(false)} onAi={() => setAiOpen(true)} onPublish={() => submit(true)} />
+            <ActionButtons busy={busy} locked={locked} onDraft={() => submit(false)} onPublish={() => submit(true)} />
           </div>
         }
       />
@@ -401,7 +420,7 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
             ))}
           </select>
           <Link href="/products/new" className="text-sm font-semibold underline">
-            New product
+            Create a product
           </Link>
         </div>
       ) : null}
@@ -584,14 +603,14 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
                       <FieldLabel htmlFor="shared-reward" hint="Shown on the button">
                         Launch reward
                       </FieldLabel>
-                      <TextInput id="shared-reward" value={f.reward} onChange={(e) => update({ reward: e.target.value })} placeholder="Get 3 months free at launch" maxLength={80} />
+                      <TextInput id="shared-reward" value={f.reward} onChange={(e) => update({ reward: e.target.value })} placeholder="What swipers get if they sign up" maxLength={80} />
                       <ErrorText message={errorFor(errors, "shared.reward")} />
                     </div>
                   ) : null}
                   {!tested.includes("price") ? (
                     <div>
                       <FieldLabel htmlFor="shared-price">Price</FieldLabel>
-                      <TextInput id="shared-price" value={f.price} onChange={(e) => update({ price: e.target.value })} placeholder="Rs 299 / mo" maxLength={40} />
+                      <TextInput id="shared-price" value={f.price} onChange={(e) => update({ price: e.target.value })} placeholder="Your price, for example per month" maxLength={40} />
                       <ErrorText message={errorFor(errors, "shared.price")} />
                     </div>
                   ) : null}
@@ -599,7 +618,7 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
                 {!tested.includes("headline") ? (
                   <div>
                     <FieldLabel htmlFor="shared-headline">Headline</FieldLabel>
-                    <TextInput id="shared-headline" value={f.headline} onChange={(e) => update({ headline: e.target.value })} placeholder="Stop chasing payments." maxLength={120} />
+                    <TextInput id="shared-headline" value={f.headline} onChange={(e) => update({ headline: e.target.value })} placeholder="One plain sentence about your product" maxLength={120} />
                     <ErrorText message={errorFor(errors, "shared.headline")} />
                   </div>
                 ) : null}
@@ -638,7 +657,7 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
                 {!tested.includes("description") ? (
                   <div>
                     <FieldLabel htmlFor="shared-description">Description</FieldLabel>
-                    <TextArea id="shared-description" value={f.description} onChange={(e) => update({ description: e.target.value })} placeholder="Say who bought on credit and Voice Khata records it…" maxLength={300} />
+                    <TextArea id="shared-description" value={f.description} onChange={(e) => update({ description: e.target.value })} placeholder="What it does, and for whom" maxLength={300} />
                     <ErrorText message={errorFor(errors, "shared.description")} />
                   </div>
                 ) : null}
@@ -656,10 +675,7 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
             {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
 
             <div className="space-y-3 md:hidden">
-              <ActionButtons busy={busy} locked={locked} onDraft={() => submit(false)} onAi={() => setAiOpen(true)} onPublish={() => submit(true)} stacked />
-              <p className="text-center text-sm text-muted-foreground">
-                AI test is a preview only and never counts as real swipes.
-              </p>
+              <ActionButtons busy={busy} locked={locked} onDraft={() => submit(false)} onPublish={() => submit(true)} stacked />
             </div>
           </div>
 
@@ -710,7 +726,7 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
                 icon={product.icon || product.name.slice(0, 1)}
                 accent={accentFor(product.name)}
                 madeFor={product.targetUsers}
-                founderLine={product.showOwnerName ? undefined : `The founder of ${product.name}`}
+                founderLine={product.showOwnerName ? undefined : placeholderName(product.name) ? "The founder" : `The founder of ${product.name}`}
               />
             </motion.div>
           </aside>
@@ -719,15 +735,7 @@ export function DeckWizard({ productId, draftId, startWithIdea = false }: Props)
 
       {locked && message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
 
-      <AiPreviewSheet
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        onEdit={() => setAiOpen(false)}
-        onPublish={() => {
-          setAiOpen(false);
-          void submit(true);
-        }}
-      />
+      {busy === "publish" ? <PublishProgress outcome={outcome} /> : null}
     </div>
   );
 }
@@ -736,30 +744,23 @@ function ActionButtons({
   busy,
   locked,
   onDraft,
-  onAi,
   onPublish,
   stacked,
 }: {
   busy?: string;
   locked: boolean;
   onDraft: () => void;
-  onAi: () => void;
   onPublish: () => void;
   stacked?: boolean;
 }) {
   const disabled = locked || busy === "draft" || busy === "publish";
   return stacked ? (
     <>
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-3">
-        <Button variant="outline" size="lg" className="gap-1.5 px-2.5 text-[0.9375rem]" onClick={onDraft} disabled={disabled}>
-          <Download /> {busy === "draft" ? "Saving…" : "Save draft"}
-        </Button>
-        <Button variant="outline" size="lg" className="gap-1.5 px-2.5 text-[0.9375rem]" onClick={onAi} disabled={locked}>
-          <Sparkles className="text-accent" /> Test with AI personas
-        </Button>
-      </div>
+      <Button variant="outline" size="lg" className="w-full gap-1.5 px-2.5 text-[0.9375rem]" onClick={onDraft} disabled={disabled}>
+        <Download /> {busy === "draft" ? "Saving…" : "Save draft"}
+      </Button>
       <Button size="lg" className="w-full" onClick={onPublish} disabled={disabled}>
-        <Link2 /> {busy === "publish" ? "Publishing…" : "Publish test"}
+        <Link2 /> {busy === "publish" ? "Setting up…" : "Publish test"}
       </Button>
     </>
   ) : (
@@ -767,11 +768,8 @@ function ActionButtons({
       <Button variant="outline" onClick={onDraft} disabled={disabled}>
         {busy === "draft" ? "Saving…" : "Save draft"}
       </Button>
-      <Button variant="outline" onClick={onAi} disabled={locked}>
-        <Sparkles className="text-accent" /> Test with AI personas
-      </Button>
       <Button onClick={onPublish} disabled={disabled}>
-        <Link2 /> {busy === "publish" ? "Publishing…" : "Publish test"}
+        <Link2 /> {busy === "publish" ? "Setting up…" : "Publish test"}
       </Button>
     </>
   );

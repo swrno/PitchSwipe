@@ -416,3 +416,25 @@ describe("transcribeRequest", () => {
     await assert.rejects(transcribeRequest(answer(429, { error: "Too many voice notes." }), input), /Too many voice notes/);
   });
 });
+
+describe("claims on your own test", () => {
+  it("the owner and co-founders cannot claim, and nothing reaches Flagsmith", async () => {
+    const tag = (deck) => (deck ? { ...deck, productId: "prod-1" } : deck);
+    const access = async (uid) => (uid === "a".repeat(24) ? "owner" : uid === "b".repeat(24) ? "cofounder" : null);
+    for (const uid of ["a".repeat(24), "b".repeat(24)]) {
+      const key = `u:${uid}`;
+      // A response stored before the rule existed: counted=true, exposed.
+      const { rec, token } = seedResponse({ swiperKey: key });
+      const tokenFor = signServedToken(SECRET, key, { deckId: rec.deckId, cardKey: rec.cardId, servedAt: NOW - 60_000, source: "feed" });
+      const { deps: d, tracked } = deps({
+        productAccess: access,
+        swipeStore: { ...swipeStoreWith("42"), getDeckById: async (id) => tag(await swipeStoreWith("42").getDeckById(id)) },
+      });
+      void token;
+      const out = await claimReward(d, { responseId: rec.id, token: tokenFor }, { swiperKey: key, email: "founder@example.com", emailVerified: true });
+      assert.equal(out.ok, false);
+      assert.equal(out.status, 400);
+      assert.equal(tracked.length, 0);
+    }
+  });
+});

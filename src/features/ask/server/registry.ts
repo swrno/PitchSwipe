@@ -14,7 +14,7 @@ import type { ToolOutput, ToolStep, SourceFact } from "@/shared/lib/ai";
 import { PALETTE_PRESETS } from "@/shared/lib/feel/palettes";
 import { validateAppPath, TEST_TABS } from "../app-map";
 import { COMPUTE_OPS } from "../compute";
-import { buildComponents } from "../compose";
+import { buildComponents, devTrace } from "../compose";
 import { SEGMENT_BY_NAMES, COMPONENT_NAMES, type AskToolCtx, type ComponentSpec, type RenderedComponent } from "../types";
 import { ASK_TOOLS } from "./tools";
 import { ACTIONS, ACTION_BY_NAME, type Done } from "./actions";
@@ -33,6 +33,8 @@ export interface ChatRun {
   /** Facts that insight cards added (needed to check the written text). */
   extraFacts: SourceFact[];
   counts: Map<string, number>;
+  /** Components the `show` tool drew this request (for "is any data on screen?"). */
+  shown?: number;
 }
 
 export const newRun = (ctx: ChatRun["ctx"], actor: Actor | null = null): ChatRun => ({ ctx, actor, steps: [], extraFacts: [], counts: new Map() });
@@ -166,6 +168,7 @@ async function step(run: ChatRun, name: string, args: Record<string, unknown>, f
   try {
     const out = await fn(ref);
     run.steps.push({ id, ref, tool: name, args, ok: true, summary: out.summary, call: out.call, result: out.result, facts: out.facts });
+    if (out.card) run.shown = (run.shown ?? 0) + 1; // account tools draw their own card
     return { id, summary: out.summary, call: out.call, result: out.result, card: out.card, facts: Object.fromEntries(out.facts.map((f) => [f.key, f.display])) };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The tool failed.";
@@ -219,6 +222,9 @@ export function buildChatTools(run: ChatRun): ToolSet {
     async execute(input: z.infer<typeof showSchema>): Promise<{ components: RenderedComponent[]; notes: string[] }> {
       const built = buildComponents(run.steps, input.components as ComponentSpec[]);
       run.extraFacts.push(...built.extraFacts);
+      run.shown = (run.shown ?? 0) + built.components.length;
+      // Internal "hid / skipped" lines stay in the server dev log; only plain notes for the user go back to the browser.
+      for (const line of built.trace) devTrace(line);
       return { components: built.components, notes: built.notes };
     },
   });

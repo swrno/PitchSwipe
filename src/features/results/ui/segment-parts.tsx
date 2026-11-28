@@ -1,5 +1,7 @@
 import { Sparkles, User } from "lucide-react";
 
+import { plural } from "@/shared/lib/plural";
+
 import { Card } from "@/shared/ui/card";
 import { LIMITS } from "@/shared/lib/limits";
 import { pct } from "@/features/results/insights";
@@ -60,8 +62,11 @@ export function SegmentBars({
   const sorted = [...view.rows].sort((a, b) => b.joinRate - a.joinRate);
   const top = sorted.slice(0, 6);
   const rest = sorted.slice(6);
-  const other =
-    view.otherVisible && view.other
+  // Overlapping groups (interests): one swiper sits in several groups, so summing them into "Other" would count
+  // people more than once (and can exceed the test's total). Show the top groups and say how many are left out.
+  const other = view.overlapping
+    ? null
+    : view.otherVisible && view.other
       ? {
           swipers: view.other.swipers + rest.reduce((n, r) => n + r.swipers, 0),
           saidYes: view.other.saidYes + rest.reduce((n, r) => n + r.saidYes, 0),
@@ -79,6 +84,7 @@ export function SegmentBars({
       ? { key: "__other", label: "Other", ...other, joinRate: other.joined / other.swipers, best: false }
       : null;
   const shownRows = otherRow ? [...top, otherRow] : top;
+  const leftOut = view.overlapping ? rest.length : 0;
   return (
     <div>
       <ul className="space-y-3">
@@ -89,7 +95,7 @@ export function SegmentBars({
                 {r.label}
               </span>
               <span className="tnum text-sm text-muted-foreground">
-                <strong className="text-lg text-foreground">{pct(r.joinRate)}%</strong> · {r.joined} of {r.swipers} joined · {r.saidYes} said yes
+                <strong className="text-lg text-foreground">{pct(r.joinRate)}%</strong> · {r.joined} of {plural(r.swipers, "swiper")} joined · {r.saidYes} said yes
               </span>
             </div>
             <div
@@ -115,6 +121,11 @@ export function SegmentBars({
           </li>
         ))}
       </ul>
+      {leftOut > 0 && (
+        <p className="mt-2 text-sm text-muted-foreground">
+          {plural(leftOut, "more group")} not shown. One swiper can follow several, so they are not added together.
+        </p>
+      )}
       {view.rows.length === 0 && (
         <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
           No group has {LIMITS.groupMinSize} swipers yet{unit ? ` ${unit}` : ""}
@@ -127,7 +138,7 @@ export function SegmentBars({
             aria-hidden
             className="inline-block h-4 border-l-2 border-dashed border-foreground/70"
           />
-          Overall: {view.overall.swipers} swipers · {view.overall.saidYes} said
+          Overall: {plural(view.overall.swipers, "swiper")} · {view.overall.saidYes} said
           yes · {view.overall.joined} joined ({pct(view.overall.rate)}%)
         </span>
         <span className="flex items-center gap-1.5">
@@ -152,7 +163,7 @@ export function TotalBox({
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <span className="font-extrabold">Total</span>
         <span className="text-base">
-          <strong>{view.overall.swipers}</strong> swipers ·{" "}
+          <strong>{plural(view.overall.swipers, "swiper")}</strong> ·{" "}
           <strong>{view.overall.saidYes}</strong> said yes ·{" "}
           <strong>{view.overall.joined}</strong> joined (
           {pct(view.overall.rate)}%)

@@ -17,6 +17,7 @@ import {
 import { WebsiteShippedView } from "@/features/sites/ui";
 import { Card } from "@/shared/ui/card";
 import { LIMITS } from "@/shared/lib/limits";
+import { plural } from "@/shared/lib/plural";
 import type { WebsiteShippedData } from "@/features/sites/types";
 import {
   LEADER_FILTERS,
@@ -28,13 +29,16 @@ import {
 import { cn } from "@/shared/lib/utils";
 
 import { MovableBlocks, type MovableBlock } from "@/shared/ui/movable-blocks";
+import { chanceSentence, chanceText } from "../labels";
+import { FlagsmithPanel } from "./flagsmith-panel";
+import { EvidenceBar, HypothesisLine, VerdictBlock } from "./verdict-top";
 import { useDeckResults } from "./use-results";
 import { ResultsSkeleton } from "@/shared/ui/page-skeletons";
 
 const pct1 = (x: number) => `${(x * 100).toFixed(1)}%`;
 const share = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
 
-/** One-line takeaway built only from the payload numbers. */
+/** One-line takeaway built only from the payload numbers. Says "leading" only when the verdict does. */
 function takeaway(data: ResultsPayload): string | null {
   const rows = data.leaderboard.everyone.filter((r) => !r.suppressed && r.claimRate !== null);
   const top = rows[0];
@@ -44,8 +48,11 @@ function takeaway(data: ResultsPayload): string | null {
     next && next.claimRate && top.claimRate !== null && top.claimRate > 0
       ? ` (${(top.claimRate / next.claimRate).toFixed(1)}x ${next.label})`
       : "";
-  const verb = data.verdict.kind === "decided" ? "won with" : "is leading so far with";
-  return `${top.label} ${verb} a ${pct1(top.claimRate ?? 0)} claim rate${ratio}.`;
+  const of = `${top.joined ?? 0} of ${plural(top.swipers ?? 0, "swiper")}`;
+  const rate = `a ${pct1(top.claimRate ?? 0)} claim rate (${of})${ratio}`;
+  if (data.verdict.kind === "decided") return `${top.label} won with ${rate}.`;
+  if (data.verdict.kind === "leading") return `${top.label} has the highest claim rate so far: ${rate}.`;
+  return `Claim rates so far: ${top.label} is highest with ${rate}. Too early to call a winner.`;
 }
 
 /** Ring gauge: share of swipers. Number and label sit beside it, so state never relies on colour. */
@@ -82,7 +89,7 @@ function RingStat({ value, pct, label, of, icon }: { value: number; pct: number;
       <div>
         <div className="tnum text-2xl font-semibold">{value}</div>
         <div className="line-clamp-2 text-sm text-muted-foreground">
-          {label}, of {of} swipers
+          {label}, of {plural(of, "swiper")}
         </div>
       </div>
     </div>
@@ -176,30 +183,6 @@ function Stat({
       <div className="tnum text-2xl font-semibold">{value}</div>
       <div className="line-clamp-2 text-sm font-semibold text-muted-foreground">{label}</div>
     </div>
-  );
-}
-
-function Pill({
-  kind,
-  children,
-}: {
-  kind: ResultsPayload["verdict"]["kind"];
-  children: React.ReactNode;
-}) {
-  const tone =
-    kind === "decided"
-      ? "border-transparent bg-accent-soft text-accent"
-      : "border-border bg-background text-muted-foreground";
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
-        tone,
-      )}
-    >
-      <Icon icon={kind === "decided" ? "statusDecided" : "statusCollecting"} />
-      {children}
-    </span>
   );
 }
 
@@ -299,7 +282,8 @@ function LabelledBar({
   );
 }
 
-function LeaderItem({ row, axisMax }: { row: LeaderRow; axisMax: number }) {
+function LeaderItem({ row, leaderKey, axisMax }: { row: LeaderRow; leaderKey: string | null; axisMax: number }) {
+  const isLeader = row.key === leaderKey && !row.suppressed;
   return (
     <li className="border-t border-border py-4 first:border-t-0 @4xl:grid @4xl:grid-cols-[2.5rem_minmax(0,1.3fr)_minmax(0,1.4fr)_auto] @4xl:items-center @4xl:gap-5">
       <div className="flex items-baseline justify-between gap-3 @4xl:contents">
@@ -316,7 +300,7 @@ function LeaderItem({ row, axisMax }: { row: LeaderRow; axisMax: number }) {
               row.rank === 1 ? "text-accent" : "text-muted-foreground",
             )}
           >
-            {Math.round(row.chanceBest * 100)}% chance best
+            {chanceText(row.chanceBest)}
           </p>
         )}
       </div>
@@ -328,9 +312,9 @@ function LeaderItem({ row, axisMax }: { row: LeaderRow; axisMax: number }) {
         <p className="text-lg font-semibold leading-snug tracking-tight">
           {row.valueText}
         </p>
-        {row.rank === 1 && !row.suppressed && (
+        {isLeader && (
           <span className="mt-1 inline-block rounded-md border border-transparent bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">
-            Leading
+            {row.chanceBest !== null && row.chanceBest >= LIMITS.winnerConfidence ? "Winner" : "Leading"}
           </span>
         )}
       </div>
@@ -351,22 +335,21 @@ function LeaderItem({ row, axisMax }: { row: LeaderRow; axisMax: number }) {
                   ? "–"
                   : `${pct1(row.claimRate)} · ${row.joined ?? 0} of ${row.swipers ?? 0}`
               }
-              aria={`${row.label}: joined waitlist ${row.claimRate === null ? "none" : pct1(row.claimRate)}, ${row.joined ?? 0} of ${row.swipers ?? 0} swipers`}
+              aria={`${row.label}: joined waitlist ${row.claimRate === null ? "none" : pct1(row.claimRate)}, ${row.joined ?? 0} of ${plural(row.swipers ?? 0, "swiper")}`}
             />
             <LabelledBar
               name="Said yes"
               fraction={row.swipers ? (row.saidYes ?? 0) / row.swipers : 0}
               strong={false}
               valueText={`${row.swipers ? share(row.saidYes ?? 0, row.swipers) : 0}% · ${row.saidYes ?? 0} of ${row.swipers ?? 0}`}
-              aria={`${row.label}: said yes ${row.swipers ? share(row.saidYes ?? 0, row.swipers) : 0}%, ${row.saidYes ?? 0} of ${row.swipers ?? 0} swipers`}
+              aria={`${row.label}: said yes ${row.swipers ? share(row.saidYes ?? 0, row.swipers) : 0}%, ${row.saidYes ?? 0} of ${plural(row.swipers ?? 0, "swiper")}`}
             />
           </div>
           {row.chanceBest !== null && (
             <p className="hidden whitespace-nowrap text-xs text-muted-foreground @4xl:block">
               <strong className={cn("font-extrabold", row.rank === 1 ? "text-accent" : "text-foreground")}>
-                {Math.round(row.chanceBest * 100)}%
-              </strong>{" "}
-              chance best
+                {chanceText(row.chanceBest)}
+              </strong>
             </p>
           )}
         </>
@@ -425,7 +408,7 @@ function Leaderboard({ data }: { data: ResultsPayload }) {
           aria-label={`Leaderboard, ${LEADER_FILTER_LABELS[filter]}`}
         >
           {rows.map((row) => (
-            <LeaderItem key={row.key} row={row} axisMax={axisMax} />
+            <LeaderItem key={row.key} row={row} leaderKey={data.verdict.leaderKey} axisMax={axisMax} />
           ))}
         </ol>
       )}
@@ -468,8 +451,8 @@ function AssistantCard({ data }: { data: ResultsPayload }) {
   } else if (verdict.kind === "decided") {
     body = (
       <>
-        <strong>Test decided.</strong> {verdict.leaderLabel} has a{" "}
-        {Math.round((verdict.chance ?? 0) * 100)}% chance of being best. Nothing
+        <strong>Test decided.</strong> {verdict.leaderLabel} has{" "}
+        {chanceSentence(verdict.chance ?? 0)} of being best. Nothing
         changes until you approve and ship.
       </>
     );
@@ -477,10 +460,10 @@ function AssistantCard({ data }: { data: ResultsPayload }) {
     const last =
       assistant.minutesAgo === null
         ? ""
-        : ` (last check ${assistant.minutesAgo} min ago${verdict.chance !== null ? `: ${Math.round(verdict.chance * 100)}%` : ""})`;
+        : ` · last check ${assistant.minutesAgo === 0 ? "just now" : `${assistant.minutesAgo} min ago`}${verdict.chance !== null ? `: ${chanceText(verdict.chance)}` : ""}`;
     body = (
       <>
-        <strong>Assistant is watching.</strong> It checks Flagsmith every{" "}
+        <strong>Assistant is watching.</strong> It checks Flagsmith about every{" "}
         {LIMITS.resultsRefreshMinutes} minutes{last}. At{" "}
         {Math.round(LIMITS.winnerConfidence * 100)}%, it tells you and asks
         before shipping.
@@ -548,6 +531,12 @@ export function ResultsScreen({ deckId }: { deckId: string }) {
       ),
     });
   }
+  blocks.push({
+    id: "flagsmith",
+    label: "Flagsmith experiment",
+    size: "full",
+    node: <FlagsmithPanel view={data.flagsmith} />,
+  });
   if (!priceCurve || data.flagsmithAvailable)
     blocks.push({
       id: "assistant",
@@ -559,6 +548,7 @@ export function ResultsScreen({ deckId }: { deckId: string }) {
   return (
     <div className="rise-children space-y-6">
       <ShippedWebsite deckId={deck.id} tick={shipTick} />
+      <HypothesisLine text={data.hypothesis} />
       {priceCurve ? (
         <>
           <div className="hidden justify-end md:flex">
@@ -578,16 +568,15 @@ export function ResultsScreen({ deckId }: { deckId: string }) {
             onChanged={bump}
           />
           <DemandCurveHeader data={priceCurve} />
+          <EvidenceBar evidence={data.evidence} />
         </>
       ) : (
         <>
           <header className="space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-              <div className="min-w-0 space-y-2">
-                <Pill kind={verdict.kind}>{verdict.pill}</Pill>
-                <p className="text-lg font-semibold tracking-tight" aria-live="polite">
-                  {takeaway(data) ?? verdict.headline}
-                </p>
+              <div className="min-w-0 space-y-3" aria-live="polite">
+                <VerdictBlock data={data} />
+                {takeaway(data) && <p className="text-base text-muted-foreground">{takeaway(data)}</p>}
               </div>
               <WebActions deckId={deck.id} onChanged={bump} />
             </div>

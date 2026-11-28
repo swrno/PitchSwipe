@@ -163,10 +163,11 @@ describe("conversation with the scripted mock model", () => {
 
   it("target, price and next-test questions all answer with checked cards", async () => {
     for (const q of ["Do target users disagree with everyone else?", "Which price earns most?", "What should I test next?", "hello"]) {
-      const a = await runAsk({ provider: mock(), ctx: await ctx(), question: q });
+      const trace: string[] = [];
+      const a = await runAsk({ provider: mock(), ctx: await ctx(), question: q, log: (l) => trace.push(l) });
       assert.ok(a.text.length > 0, q);
       assert.ok(a.components.length > 0, q);
-      assert.ok(!a.notes.some((n) => /Hid/.test(n)), `${q}: ${a.notes.join("|")}`);
+      assert.ok(!trace.some((n) => /Hid/i.test(n)), `${q}: ${trace.join("|")}`);
     }
   });
 });
@@ -175,12 +176,12 @@ describe("number rules", () => {
   const step = call("get_segments", { by: "state" });
 
   it("replaces text that types a figure", async () => {
-    const a = await runAsk({ provider: scripted(step, final({ text: "Gujarat joins at 22%.", components: [] })), ctx: await ctx(), question: "q" });
+    const a = await runAsk({ provider: scripted(step, final({ text: "Gujarat joins at 22%.", components: [{ component: "barList", source: "get_segments#1" }] })), ctx: await ctx(), question: "q" });
     assert.equal(a.text, "I could not check the numbers in my wording, so I am showing only the data.");
   });
 
   it("replaces text citing a fact that does not exist", async () => {
-    const a = await runAsk({ provider: scripted(step, final({ text: "Joins at {get_segments1.mars.joinRate}.", components: [] })), ctx: await ctx(), question: "q" });
+    const a = await runAsk({ provider: scripted(step, final({ text: "Joins at {get_segments1.mars.joinRate}.", components: [{ component: "barList", source: "get_segments#1" }] })), ctx: await ctx(), question: "q" });
     assert.match(a.text, /could not check/);
   });
 
@@ -191,9 +192,11 @@ describe("number rules", () => {
 
   it("hides an insight card whose wording types a figure", async () => {
     const f = final({ text: "ok", components: [{ component: "insightCard", source: "get_segments#1", text: "Gujarat leads with 22%." }] });
-    const a = await runAsk({ provider: scripted(step, f), ctx: await ctx(), question: "q" });
+    const trace: string[] = [];
+    const a = await runAsk({ provider: scripted(step, f), ctx: await ctx(), question: "q", log: (l) => trace.push(l) });
     assert.equal(a.components.length, 0);
-    assert.ok(a.notes.some((n) => /Hid a card/.test(n)));
+    assert.ok(trace.some((n) => /Hid a card/.test(n)));
+    assert.deepEqual(a.notes, [], "trace lines never reach the user");
   });
 
   it("never builds a Lead from a group under 10 swipers", async () => {
@@ -214,9 +217,11 @@ describe("number rules", () => {
       text: "ok",
       components: [insight("get_segments#1"), { ...insight("get_segments#2"), text: "Joins {get_segments2.overall.joinRate}." }, { ...insight("get_segments#3"), text: "Joins {get_segments3.overall.joinRate}." }],
     });
-    const a = await runAsk({ provider: scripted(both, f), ctx: await ctx(), question: "q" });
+    const trace: string[] = [];
+    const a = await runAsk({ provider: scripted(both, f), ctx: await ctx(), question: "q", log: (l) => trace.push(l) });
     assert.equal(a.components.filter((x) => x.kind === "insightCard").length, 2);
-    assert.ok(a.notes.some((n) => /at most 2 Leads/.test(n)));
+    assert.ok(trace.some((n) => /at most 2 Leads/.test(n)));
+    assert.deepEqual(a.notes, []);
   });
 
   it("drops components that cite a tool call that did not happen", async () => {

@@ -59,6 +59,8 @@ export interface SwipeCardRow {
 export interface SwipeDeck {
   id: string;
   slug: string;
+  /** The product this deck tests (who owns it and who co-founds it is decided by productAccess). */
+  productId?: string;
   flagName: string;
   /** Set when the deck runs on Flagsmith. Without it the deck is a local split: no Flagsmith calls at all. */
   experimentId?: string;
@@ -76,6 +78,8 @@ export interface SwipeDeck {
   product: SwipeProduct;
   /** A starter deck from the house account (npm run seed:feed): the feed shows it less often than a founder's deck. */
   starter?: boolean;
+  /** A sample deck (seed script): the card shows an "Example" badge. */
+  example?: boolean;
 }
 
 export interface SwiperProfile {
@@ -91,6 +95,9 @@ export interface SwiperProfile {
   qualityScore?: number;
 }
 
+/** Why a valid swipe was kept out of the results: the swiper is on the team of the product being tested. */
+export type UncountedReason = "owner" | "cofounder";
+
 export type AssignedBy = "flagsmith" | "local";
 
 /** What the browser receives for one card. Never contains the variant key, ids of other cards or the raw IP. */
@@ -103,6 +110,10 @@ export interface CardView {
   paidRs: number;
   /** Swiper's quality flag, so the UI can say "Not counted yet". */
   counting: boolean;
+  /** The swiper owns or co-founds this test: the answer is stored but never counted. */
+  ownTest?: boolean;
+  /** A sample deck: shows an "Example" badge. */
+  example?: boolean;
   product: { name: string; icon: string; category: string; accent: Accent };
   ownerName?: string;
   logo?: SwipeLogo;
@@ -128,7 +139,8 @@ export interface NextCardResponse {
   servedAt: number;
   /** Signed served-card token (deck, swiper, card, servedAt, source). Required by /api/responses and the claim routes. */
   token?: string;
-  reason?: "empty";
+  /** "empty": nothing left to show. "answered": a personal link opened again by someone who already answered it. */
+  reason?: "empty" | "answered";
 }
 
 export interface SubmitInput {
@@ -144,6 +156,8 @@ export interface SubmitSuccess {
   responseId: string;
   valid: boolean;
   counted: boolean;
+  /** Set when the swipe is not counted because the swiper owns or co-founds the test. */
+  uncountedReason?: UncountedReason;
   paid: boolean;
   /** Earnings for this swipe (0 unless paid, valid and counted). The wallet is WP4. */
   earnedRs: number;

@@ -750,3 +750,111 @@ describe("submitResponse", () => {
     }
   });
 });
+
+/* Experiment validity: the owner and active co-founders of the tested product are never counted. */
+
+const OWNER_KEY = userKey("a".repeat(24));
+const COFOUNDER_KEY = userKey("b".repeat(24));
+const CARD_DECK = "voice-khata-language";
+const OUTSIDER_KEY = userKey("c".repeat(24));
+/** productAccess as the decks store answers it: the product's owner, an active co-founder, or nobody. */
+const teamAccess = async (uid, productId) => {
+  if (productId !== "prod-voice-khata") return null;
+  return uid === "a".repeat(24) ? "owner" : uid === "b".repeat(24) ? "cofounder" : null;
+};
+function teamDeps() {
+  const { deps, calls } = makeDeps();
+  const tag = (deck) => (deck ? { ...deck, productId: "prod-voice-khata" } : deck);
+  const base = deps.store;
+  deps.store = {
+    ...base,
+    getDeckById: async (id) => tag(await base.getDeckById(id)),
+    getDeckBySlug: async (slug) => tag(await base.getDeckBySlug(slug)),
+    listFeedDecks: async () => (await base.listFeedDecks()).map(tag),
+  };
+  deps.productAccess = teamAccess;
+  return { deps, calls };
+}
+const member = (key) => priya(key, { guest: false });
+
+describe("own test is never counted", () => {
+  for (const [name, key, reason] of [
+    ["the owner", OWNER_KEY, "owner"],
+    ["an active co-founder", COFOUNDER_KEY, "cofounder"],
+  ]) {
+    it(`${name}: stored with counted=false and nothing reaches Flagsmith`, async () => {
+      const { deps, calls } = teamDeps();
+      const swiper = member(key);
+      const out = await submitResponse(deps, sub(swiper, mint(swiper)), { swiper });
+      assert.equal(out.ok, true);
+      assert.equal(out.valid, true);
+      assert.equal(out.counted, false);
+      assert.equal(out.uncountedReason, reason);
+      assert.equal(out.sentToFlagsmith, false);
+      assert.equal(out.earnedRs, 0);
+      assert.equal(calls.exposure.length + calls.track.length, 0, "no $flag_exposure, no answer_positive");
+    });
+
+    it(`${name}: the card says it is their own test, and no Flagsmith identity call is made`, async () => {
+      const { deps, calls } = teamDeps();
+      const res = await nextCard(deps, { swiper: member(key), firstSlug: CARD_DECK, interests: [], seen: [] });
+      assert.equal(res.card.slug, CARD_DECK);
+      assert.equal(res.card.ownTest, true);
+      assert.equal(res.card.counting, false);
+      assert.equal(res.card.paid, false);
+      assert.equal(calls.assign.length, 0);
+    });
+  }
+
+  it("a stranger on the same test is counted as usual", async () => {
+    const { deps, calls } = teamDeps();
+    const swiper = member(OUTSIDER_KEY);
+    const out = await submitResponse(deps, sub(swiper, mint(swiper)), { swiper });
+    assert.equal(out.counted, true);
+    assert.equal(out.uncountedReason, undefined);
+    assert.equal(calls.exposure.length, 1);
+    assert.equal(calls.track.length, 1);
+    const card = await nextCard(deps, { swiper: member(OUTSIDER_KEY), firstSlug: CARD_DECK, interests: [], seen: [] });
+    assert.equal(card.card.slug, CARD_DECK);
+    assert.notEqual(card.card.ownTest, true);
+  });
+
+  it("guests are never on a team", async () => {
+    const { deps } = teamDeps();
+    const swiper = priya(guestKey("a".repeat(24)), { guest: true });
+    const out = await submitResponse(deps, sub(swiper, mint(swiper, { source: "link" })), { swiper });
+    assert.equal(out.uncountedReason, undefined);
+  });
+});
+
+describe("the Example badge", () => {
+  it("passes the deck's example flag to the card", () => {
+    const deck = { ...sampleSwipeDecks()[0], example: true };
+    assert.equal(composeCard(deck, deck.cards[0], { source: "feed", paid: false, paidRs: 0, counting: true }).example, true);
+    const plain = sampleSwipeDecks()[0];
+    assert.equal(composeCard(plain, plain.cards[0], { source: "feed", paid: false, paidRs: 0, counting: true }).example, undefined);
+  });
+});
+
+describe("a link you already answered", () => {
+  it("says answered (not empty) when the link is opened again, and the feed carries on within a session", async () => {
+    const { deps } = makeDeps();
+    const swiper = priya("answered-link-1");
+    const slug = "voice-khata-headline";
+    const served = await nextCard(deps, { swiper, firstSlug: slug, interests: [], seen: [] });
+    assert.equal(served.card.slug, slug);
+    const out = await submitResponse(deps, sub(swiper, mint(swiper, { source: "link" })), { swiper });
+    assert.equal(out.ok, true);
+
+    const reopened = await nextCard(deps, { swiper, firstSlug: slug, interests: [], seen: [] });
+    assert.equal(reopened.card, null);
+    assert.equal(reopened.reason, "answered");
+
+    const sameSession = await nextCard(deps, { swiper, firstSlug: slug, interests: [], seen: [DECK] });
+    assert.notEqual(sameSession.card?.slug, slug);
+    assert.notEqual(sameSession.reason, "answered");
+
+    const other = await nextCard(deps, { swiper: priya("answered-link-2"), firstSlug: slug, interests: [], seen: [] });
+    assert.equal(other.card.slug, slug);
+  });
+});

@@ -8,7 +8,7 @@ export const IDEA_MIN = 20;
 export const IDEA_MAX = 1000;
 
 export const IdeaDraftSchema = z.object({
-  name: z.string().describe("Product name, 1 to 4 words. Use the name the founder gave; empty if none."),
+  name: z.string().describe("Product name, 1 to 4 words. Use the name the founder gave. If they gave none, propose a short plain working name from what the product does, never \"New product\" or \"Untitled\"."),
   industry: z.enum(INDUSTRIES),
   audience: z.enum(ROLES).describe("Who the product is for."),
   headline: z.string().describe("One plain sentence for the card, no price, no numbers the founder did not write."),
@@ -29,6 +29,7 @@ export const IDEA_SYSTEM = [
   "You turn a founder's short overview of their product into a draft for a pitch card.",
   "Write in the founder's own plain words, simple English, no hype, no emojis.",
   "Never invent facts, prices or numbers. Use only digits that appear in the founder's text.",
+  "If the founder did not name the product, propose a short working name (1 to 3 words, no digits) that fits what it does; never \"New product\".",
   "Leave reward empty unless the founder described one. Pick industry and audience from the allowed values only.",
 ].join(" ");
 
@@ -48,14 +49,22 @@ const clip = (s: string, max: number) => {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max / 2))}…`.replace(/…$/, "");
 };
 
+/** Names that are not names: the wizard must ask the founder instead of using them. */
+export const placeholderName = (name: string): boolean => /^\s*(new product|untitled( product)?|my product|product name)\s*$/i.test(name);
+
+/** "1 months" -> "1 month": a drafted count of one never keeps a plural unit. */
+export function fixCounts(text: string): string {
+  return text.replace(/\b1 (month|week|day|year|test|swiper|user|seat|credit)s\b/gi, "1 $1");
+}
+
 /** Trim, fit to the deck limits, and drop any text field with a digit the founder did not write. Never throws. */
 export function cleanDraft(raw: Partial<Record<keyof IdeaDraft, unknown>>, source: string): IdeaDraft {
   const text = (v: unknown, max: number) => {
-    const s = typeof v === "string" ? clip(v, max) : "";
+    const s = typeof v === "string" ? fixCounts(clip(v, max)) : "";
     return s && !hasInventedDigit(s, source) ? s : "";
   };
   return {
-    name: text(raw.name, 60),
+    name: placeholderName(text(raw.name, 60)) ? "" : text(raw.name, 60),
     industry: (INDUSTRIES as readonly string[]).includes(raw.industry as string) ? (raw.industry as Industry) : guessIndustry(source),
     audience: (ROLES as readonly string[]).includes(raw.audience as string) ? (raw.audience as Role) : guessAudience(source),
     headline: text(raw.headline, LIMITS.headline),

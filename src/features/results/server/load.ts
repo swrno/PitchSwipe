@@ -18,7 +18,7 @@ import { dailyRows, type DailyRow } from "../daily";
 import { aggregateSwipes, toSwipeRows, type DeckAggregates, type ResponseInput } from "../aggregate";
 import { VARIABLE_NOUN, cardMetas, deckTitle, switcherStatusText } from "../cards";
 import { buildVerdict, waitlistCsv, type CardMeta, type ClaimantInput } from "../leaderboard";
-import { buildResultsPayload } from "../payload";
+import { buildResultsPayload, type FlagsmithDetailInput } from "../payload";
 import type { DeckMeta, ResultsPayload, SwitcherView } from "../types";
 
 type Row = Record<string, unknown>;
@@ -65,14 +65,15 @@ async function loadDeck(store: Store, ownerId: string, deckId: string): Promise<
   };
 }
 
-/** Flagsmith results through the wrapper. Null when not configured, not started, or unreachable. */
-async function loadFlagsmith(
-  deck: DeckRecord,
-  cardIds: Record<string, string>,
-  controlKey: string,
-): Promise<FlagsmithExperimentResults | null> {
+interface FlagsmithRead {
+  results: FlagsmithExperimentResults | null;
+  detail: FlagsmithDetailInput | null;
+}
+
+/** Flagsmith results through the wrapper. Nulls when not configured, not started, or unreachable. */
+async function loadFlagsmith(deck: DeckRecord, cardIds: Record<string, string>, controlKey: string): Promise<FlagsmithRead> {
   // A local-split deck (no experimentId, e.g. publish to Flagsmith failed) never gets a winner call.
-  if (!deck.experimentId) return null;
+  if (!deck.experimentId) return { results: null, detail: null };
   try {
     const flagsmith = await import("@/features/flagsmith");
     const out = await flagsmith.getExperimentResults(deck.experimentId, {
@@ -81,14 +82,41 @@ async function loadFlagsmith(
       controlKey,
       rewardMetricId: deck.rewardMetricId,
     });
-    return out.results;
+    const parsed = out.parsed;
+    const detail: FlagsmithDetailInput | null = parsed
+      ? {
+          experimentId: parsed.experimentId,
+          status: parsed.status,
+          srmPValue: parsed.srmPValue,
+          srmSource: parsed.srmSource,
+          computedAt: parsed.computedAt,
+          variants: parsed.variants.map((v) => ({
+            key: v.isControl ? controlKey : v.key,
+            isControl: v.isControl,
+            identities: v.identities,
+            conversions: v.conversions,
+            chanceToWin: v.chanceToBeatControl,
+            lift: v.lift,
+            credibleInterval: v.credibleInterval,
+          })),
+        }
+      : null;
+    return { results: out.results, detail };
   } catch (error) {
     // Not configured is the normal state until WP6 env vars are set; anything else is worth a log line.
     if (!(error instanceof Error && error.name === "FlagsmithNotConfigured")) {
       console.error("results: could not read Flagsmith", error instanceof Error ? error.message : error);
     }
-    return null;
+    return { results: null, detail: null };
   }
+}
+
+/** Dashboard link to the deck's flag, from non-secret ids only. Null on a local split or without the ids. */
+async function flagLink(deck: DeckRecord): Promise<string | null> {
+  if (!deck.experimentId) return null;
+  const { flagDashboardUrl, loadConfig } = await import("@/features/flagsmith");
+  const c = loadConfig();
+  return flagDashboardUrl({ apiUrl: c.apiUrl, projectId: c.projectId, environmentKey: c.environmentKey, featureId: deck.featureId });
 }
 
 interface MongoData {
@@ -186,7 +214,8 @@ export async function loadResults(ownerId: string, deckId: string, now: Date = n
   const data = await loadMongo(deckId, cards);
   const aggregates: DeckAggregates = data.aggregates;
   const claimants: ClaimantInput[] = data.claimants;
-  const flagsmith: FlagsmithExperimentResults | null = await loadFlagsmith(loaded.deck, data.cardIds, controlKey);
+  const read = await loadFlagsmith(loaded.deck, data.cardIds, controlKey);
+  const flagsmith: FlagsmithExperimentResults | null = read.results;
 
   return buildResultsPayload({
     deck: meta,
@@ -194,6 +223,8 @@ export async function loadResults(ownerId: string, deckId: string, now: Date = n
     controlKey,
     aggregates,
     flagsmith,
+    flagsmithDetail: read.detail,
+    flagsmithUrl: await flagLink(loaded.deck),
     claimants,
     reward,
     targetRoles,
@@ -232,7 +263,7 @@ export async function loadSwitcher(ownerId: string, deckId: string): Promise<Swi
   const stats = await store.deckStats(ownerId, siblings.map((d) => d._id));
 
   // The deck on screen uses the same verdict as its page (Flagsmith decision), so the two never disagree.
-  const flagsmith = await loadFlagsmith(loaded.deck, (await cardIdMap(deckId)).byKey, loaded.controlKey);
+  const flagsmith = (await loadFlagsmith(loaded.deck, (await cardIdMap(deckId)).byKey, loaded.controlKey)).results;
   const verdict = buildVerdict(loaded.cards, loaded.controlKey, flagsmith);
 
   const items = siblings.map((d) => {

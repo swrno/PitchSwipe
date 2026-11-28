@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AudioLines, Gift, MessageSquarePlus, Truck, User } from "lucide-react";
+import { AudioLines, FlaskConical, Gift, Info, MessageSquarePlus, Truck, User } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { safeImageSrc } from "@/features/decks/image";
 import type { Accent, CardView } from "@/features/swipe/types";
@@ -93,6 +93,20 @@ export function DeckCard({
         className,
       )}
     >
+      {card.example || card.ownTest ? (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5" lang="en">
+          {card.example ? (
+            <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">
+              <FlaskConical aria-hidden className="size-3.5" /> Example
+            </span>
+          ) : null}
+          {card.ownTest ? (
+            <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-semibold text-foreground">
+              <Info aria-hidden className="size-3.5" /> Your own test. Not counted.
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <header className="flex items-center gap-3.5 md:gap-4">
         <ProductTile card={card} />
         <div className="min-w-0" lang="en">

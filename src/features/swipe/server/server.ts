@@ -13,6 +13,7 @@ import type { SwipeDeps } from "./service";
 import { getSwipeStore } from "./store";
 import type { SwiperProfile } from "../types";
 import { swiperCounts } from "@/features/quality/switch";
+import { productAccess } from "@/features/decks/server/access";
 
 export { AuthError, ServiceUnavailableError };
 
@@ -117,6 +118,7 @@ export async function defaultDeps(): Promise<SwipeDeps> {
       );
     },
     paidSwiping: paidSwipingFlag,
+    productAccess: (uid, productId) => productAccess(uid, productId),
     now: Date.now,
   };
 }

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { LandingNav } from "@/features/landing/ui/landing-nav";
-import { FinalCta, Founders, Hero, HowItWorks, Pricing, Swipers } from "@/features/landing/ui/landing-sections";
+import { FinalCta, Founders, Hero, HowItWorks, Pricing, ShipLoop, Swipers } from "@/features/landing/ui/landing-sections";
 import { LandingFooter } from "@/features/landing/ui/landing-footer";
 import { LandingMotion } from "@/features/landing/ui/landing-motion";
 import { MarqueeBand } from "@/features/landing/ui/marquee-band";
@@ -51,6 +51,7 @@ export default function LandingPage() {
       <LandingNav />
       <main id="main">
         <Hero />
+        <ShipLoop />
         <MarqueeBand />
         <Founders />
         <HowItWorks />

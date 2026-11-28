@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ArrowRight, Plus } from "lucide-react";
 import { buttonVariants } from "@/shared/ui/button";
 import { resultsJson } from "@/features/results/ui/api";
+import { VERDICT_LABELS } from "@/features/results/labels";
 import type { LeaderRow, ResultsPayload } from "@/features/results/types";
 import type { DeckListItem, DecksOverview, ProductListItem } from "@/features/decks/views";
 import { TEST_VARIABLE_LABELS, TEST_VARIABLES } from "@/shared/lib/lists";
@@ -24,6 +25,13 @@ const href = (d: DeckListItem) => (d.status === "draft" ? `/decks/new?draft=${d.
 function leaderOf(r: ResultsPayload): LeaderRow | null {
   const rows = r.leaderboard.everyone;
   return rows.find((x) => x.key === r.verdict.leaderKey) ?? rows[0] ?? null;
+}
+
+/** One consistent line per test: "Winner: B", "Leading: B", or the plain verdict label. */
+function resultLine(r: ResultsPayload, lead: LeaderRow): string {
+  if (r.verdict.kind === "decided") return `Winner: ${lead.label}`;
+  if (r.verdict.kind === "leading") return `Leading: ${lead.label}`;
+  return VERDICT_LABELS[r.verdict.kind];
 }
 
 function Kpi({ value, label, icon }: { value: string; label: string; icon: IconName }) {
@@ -133,7 +141,7 @@ export function ProductOverview({ productId }: { productId: string }) {
                   <span className="block truncate font-medium">{d.label}</span>
                   <span className="block truncate text-sm text-muted-foreground">
                     {d.statusLabel}
-                    {d.chance !== undefined ? ` · ${Math.round(d.chance * 100)}% sure` : ""}
+                    {d.chance !== undefined && d.chance > 0 ? ` · ${Math.round(d.chance * 100)}% chance` : ""}
                   </span>
                 </span>
                 <Link href={`/decks/${d.id}`} className={cn(buttonVariants({ variant: "default", size: "sm" }), "shrink-0")} aria-label={`Review ${d.label}`}>
@@ -162,7 +170,7 @@ export function ProductOverview({ productId }: { productId: string }) {
               <li key={d.id} className="relative flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 hover:bg-muted/60 md:flex-nowrap">
                 <Link href={href(d)} className="min-w-0 flex-1 basis-40 font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring">
                   <span className="block truncate">{d.label}</span>
-                  <span className="block truncate text-sm font-normal text-muted-foreground">{lead ? `Leading: ${lead.label}` : d.status === "draft" ? "Draft" : " "}</span>
+                  <span className="block truncate text-sm font-normal text-muted-foreground">{r && lead ? resultLine(r, lead) : d.status === "draft" ? "Draft" : " "}</span>
                 </Link>
                 <span className="w-full basis-40 md:w-48 md:flex-none">{lead ? <RateBar rate={lead.claimRate} /> : null}</span>
                 <span className="w-16 text-center">

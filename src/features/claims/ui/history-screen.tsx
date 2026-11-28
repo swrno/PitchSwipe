@@ -92,7 +92,7 @@ export function HistoryScreen() {
       ) : (
         <>
           <section aria-label="Summary" className="grid grid-cols-3 divide-x divide-border rounded-xl border border-border bg-card">
-            <Stat label="Answers" value={String(summary.total)} />
+            <Stat label="Answers" value={`${summary.total}${cursor ? "+" : ""}`} />
             <Stat label="Said yes" value={`${yesShare}%`} />
             <Stat label="Earned" value={formatRs(summary.earnedRs)} accent />
           </section>
@@ -156,7 +156,7 @@ function Row({ item }: { item: HistoryItem }) {
         <p className="truncate font-semibold">{item.product}</p>
         <p className="line-clamp-2 text-sm text-muted-foreground">
           {item.variable ? `${item.variable}: ` : ""}
-          {item.headline}
+          {item.shown || item.headline}
         </p>
         <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
           <span className={cn("tnum", item.earnedRs > 0 ? "font-semibold text-accent" : "text-muted-foreground")}>

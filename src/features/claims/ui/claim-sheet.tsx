@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Check, Gift, Mail } from "lucide-react";
 import { Button } from "@/shared/ui/button";
-import { founderFirstName } from "@/features/claims/ui/client";
+import { founderFirstName, sentenceCase } from "@/features/claims/ui/client";
 import type { CardView } from "@/features/swipe/types";
 import { ProductTile } from "@/features/swipe/ui/deck-card";
 import { ModalSheet } from "./modal-sheet";
@@ -80,8 +80,8 @@ export function ClaimSheet({ card, email, verified, busy, error, onClaim, onSkip
       </p>
 
       <p className="mt-4 text-base leading-relaxed text-muted-foreground">
-        Shared only with {founder}. {founder} will contact you at launch, or before, to give you the reward. The reward
-        is {founder}&apos;s promise, not PitchSwipe&apos;s.
+        Shared only with {founder}. {sentenceCase(founder)} will contact you at launch, or before, to give you the reward.
+        The reward is {founder}&apos;s promise, not PitchSwipe&apos;s.
       </p>
 
       {error ? (

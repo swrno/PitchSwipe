@@ -15,6 +15,7 @@ import {
 import { getFirebaseClientAuth } from "@/shared/lib/firebase/client";
 import { CONFIG_NEEDED_MESSAGE, isFirebaseClientConfigured } from "../config";
 import { explicitNext, withNext } from "../next";
+import { readCachedSession, type CachedSession } from "../cached-session";
 import type { Industry, Role, State } from "@/shared/lib/lists";
 
 export interface ProfileInput {
@@ -79,6 +80,11 @@ interface AuthContextValue {
   configured: boolean;
   loading: boolean;
   user: FirebaseUser | null;
+  /**
+   * The session Firebase saved in this browser, read at once (a few ms) while `loading` is still true: undefined until
+   * that read finishes, null when there is none. Lets a screen call the API in parallel with Firebase's own check.
+   */
+  cachedSession: CachedSession | null | undefined;
   /** `next`: where the verification link should continue to (kept through the email). */
   signUp(email: string, password: string, profile: ProfileInput & { name: string }, next?: string | null): Promise<void>;
   signIn(email: string, password: string): Promise<void>;
@@ -147,6 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const configured = isFirebaseClientConfigured();
   const [user, setUser] = React.useState<FirebaseUser | null>(null);
   const [loading, setLoading] = React.useState(configured);
+  const [cachedSession, setCachedSession] = React.useState<CachedSession | null | undefined>(configured ? undefined : null);
   // Bumped after user.reload(): Firebase mutates the same User object, so consumers need a new context value.
   const [revision, setRevision] = React.useState(0);
 
@@ -155,10 +162,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       warnNotConfigured();
       return;
     }
-    return onAuthStateChanged(getFirebaseClientAuth(), (next) => {
+    let live = true;
+    // In parallel with Firebase's own check (accounts:lookup, which can take seconds on a hard load).
+    void readCachedSession(process.env.NEXT_PUBLIC_FIREBASE_API_KEY).then((session) => live && setCachedSession(session));
+    const stop = onAuthStateChanged(getFirebaseClientAuth(), (next) => {
       setUser(next);
       setLoading(false);
     });
+    return () => {
+      live = false;
+      stop();
+    };
   }, [configured]);
 
   const value = React.useMemo<AuthContextValue>(() => {
@@ -207,6 +221,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       configured,
       loading,
       user,
+      cachedSession,
       authFetch,
       saveProfile,
       async signUp(email, password, profile, next) {
@@ -280,7 +295,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       },
     };
-  }, [configured, loading, user, revision]);
+  }, [configured, loading, user, cachedSession, revision]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

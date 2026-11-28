@@ -18,6 +18,7 @@
     "doctor": "node --import ./scripts/register-ts.mjs scripts/doctor.mjs",
     "seed:feed": "node --import ./scripts/register-ts.mjs scripts/seed/feed-decks.mjs",
     "seed:swipes": "node --import ./scripts/register-ts.mjs scripts/seed/seed-swipes.mjs",
+    "simulate:experiment": "node --import ./scripts/register-ts.mjs scripts/seed/simulate-experiment.mjs",
     "db:sync-indexes": "node --import ./scripts/register-ts.mjs scripts/db/sync-indexes.mjs",
     "cap:sync": "cap sync",
     "cap:android": "cap open android",

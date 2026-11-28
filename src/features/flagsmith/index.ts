@@ -23,6 +23,8 @@ export * from "./server/admin";
 export * from "./server/client";
 export * from "./errors";
 export * from "./results";
+export * from "./hypothesis";
+export * from "./links";
 export * from "./state";
 export * from "./weights";
 export { DEFAULT_EVENTS_URL, eventsEndpoint, isAdminConfigured, loadConfig, type FlagsmithConfig } from "./server/config";

@@ -47,7 +47,11 @@ function useWidth(initial: number) {
   return { ref, w };
 }
 
+/** Share of the day's swipes, for the tooltip: "58%". Code-computed, never shown for 0 swipes. */
+const shareOf = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : "");
+
 function Chart({ view, width }: { view: SwipesByDay; width: number }) {
+  const [hover, setHover] = React.useState<number | null>(null);
   const series = SERIES.filter((s) => s.key !== "joined" || view.hasJoined);
   const days = view.days;
   const n = days.length;
@@ -62,8 +66,35 @@ function Chart({ view, width }: { view: SwipesByDay; width: number }) {
   const showDots = n <= 31;
   const valueOf = (d: DayPoint, k: SeriesKey) => d[k];
 
+  // Nearest day to a pointer x, in SVG pixels (the SVG is drawn 1:1 with its box).
+  const indexAt = (x: number) => (n === 1 ? 0 : Math.min(n - 1, Math.max(0, Math.round(((x - PAD.left) / plotW) * (n - 1)))));
+  const onMove = (e: React.PointerEvent<SVGRectElement>) => {
+    const box = e.currentTarget.ownerSVGElement?.getBoundingClientRect();
+    if (box) setHover(indexAt(e.clientX - box.left));
+  };
+  const onKey = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      setHover((h) => Math.min(n - 1, Math.max(0, (h ?? (e.key === "ArrowRight" ? -1 : n)) + (e.key === "ArrowRight" ? 1 : -1))));
+    } else if (e.key === "Escape") setHover(null);
+  };
+  const day = hover === null ? null : days[hover];
+  const tipLeft = hover === null ? 0 : X(hover);
+  const tipFlip = tipLeft > width - 170;
+
   return (
-    <svg width={width} height={H} viewBox={`0 0 ${width} ${H}`} role="img" aria-label={`Swipes by day. ${view.summary}`} className="block max-w-full">
+    <div className="relative">
+    <svg
+      width={width}
+      height={H}
+      viewBox={`0 0 ${width} ${H}`}
+      role="img"
+      aria-label={`Swipes by day. ${view.summary}. Use the left and right arrow keys to read each day.`}
+      tabIndex={0}
+      onKeyDown={onKey}
+      onBlur={() => setHover(null)}
+      className="block max-w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
       {ticks.map((t) => (
         <g key={t}>
           <line x1={PAD.left} x2={width - PAD.right} y1={Y(t)} y2={Y(t)} className="stroke-border" strokeWidth={1} />
@@ -101,14 +132,14 @@ function Chart({ view, width }: { view: SwipesByDay; width: number }) {
           )}
         </g>
       ))}
-      {series.map((s) => {
+      {series.filter((s) => s.key !== "joined").map((s) => {
         const values = days.map((d) => valueOf(d, s.key));
         const picked = labelIndexes(values, maxLabels);
         return [...picked].map((i) => {
           const v = values[i];
           // The same number twice at one point (e.g. swipes = said yes) is printed once, on the first series.
           const dup = series.some((o) => o.key !== s.key && series.indexOf(o) < series.indexOf(s) && valueOf(days[i], o.key) === v);
-          if (dup) return null;
+          if (dup || i === hover) return null;
           const x = Math.min(width - PAD.right, Math.max(PAD.left, X(i)));
           return (
             <text
@@ -126,7 +157,50 @@ function Chart({ view, width }: { view: SwipesByDay; width: number }) {
           );
         });
       })}
+      {hover !== null && (
+        <g pointerEvents="none">
+          <line x1={X(hover)} x2={X(hover)} y1={PAD.top} y2={PAD.top + plotH} className="stroke-muted-foreground" strokeWidth={1} strokeDasharray="3 3" />
+          {series.map((s) => (
+            <circle key={s.key} cx={X(hover)} cy={Y(valueOf(days[hover], s.key))} r={5} className={s.dot} stroke="var(--card)" strokeWidth={2} />
+          ))}
+        </g>
+      )}
+      {/* One hit area over the plot: the nearest day follows the pointer. */}
+      <rect
+        x={PAD.left - 8}
+        y={PAD.top}
+        width={plotW + 16}
+        height={plotH}
+        fill="transparent"
+        onPointerMove={onMove}
+        onPointerDown={onMove}
+        onPointerLeave={() => setHover(null)}
+      />
     </svg>
+    {day && (
+      <div
+        role="status"
+        className="pointer-events-none absolute z-10 min-w-36 rounded-lg border border-border bg-card px-3 py-2 text-sm shadow-lg ring-1 ring-foreground/5"
+        style={{ top: PAD.top, left: tipFlip ? undefined : tipLeft + 12, right: tipFlip ? width - tipLeft + 12 : undefined }}
+      >
+        <p className="mb-1 font-semibold text-foreground">{day.label}</p>
+        <ul className="space-y-0.5">
+          {series.map((s) => (
+            <li key={s.key} className="flex items-center justify-between gap-4">
+              <span className="flex items-center gap-2 text-muted-foreground">
+                <span aria-hidden className={cn("size-2 rounded-full", s.swatch)} />
+                {s.label}
+              </span>
+              <span className="font-semibold tabular-nums text-foreground">
+                {valueOf(day, s.key)}
+                {s.key !== "swipes" && day.swipes > 0 ? <span className="ml-1 font-normal text-muted-foreground">{shareOf(valueOf(day, s.key), day.swipes)}</span> : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )}
+    </div>
   );
 }
 
@@ -166,7 +240,7 @@ export function SwipesByDayPanel({ view }: { view: SwipesByDay }) {
           </div>
           <p className="text-sm text-muted-foreground">
             {view.totals.swipes} swipes · {view.totals.saidYes} said yes · {view.totals.joined} joined, {first.label} to {last.label}.
-            {view.capped ? " Only the last 60 days are drawn." : ""} Days with no swipes show 0. Joined counts the swipe day of people who left an email.
+            {view.capped ? " Only the last 60 days are drawn." : ""} Hover or tap a day to see its numbers. Days with no swipes show 0. Joined counts the swipe day of people who left an email.
           </p>
         </>
       )}
