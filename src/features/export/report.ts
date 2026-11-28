@@ -5,6 +5,7 @@
  * so it matches the screen. No emails.
  */
 import { LIMITS } from "@/shared/lib/limits";
+import { axisIndexes, labelIndexes, yScale } from "@/features/results/daily";
 import { LEADS_FOOTNOTE, pct as pctN } from "@/features/results/insights";
 import { STATE_TILES, rateBucket } from "@/features/results/state-tiles";
 import type { InsightView, LeaderRow, ResultsPayload, SegmentRowView, SegmentView } from "@/features/results/types";
@@ -577,7 +578,8 @@ function targetBlocks(p: ResultsPayload): PdfBlock[] {
   ];
 }
 
-function swipeToWaitlist(p: ResultsPayload): PdfBlock[] {
+/** "From swipe to waitlist": its height at column width `width`, and how to paint it. */
+function waitlistFunnel(p: ResultsPayload, width: number) {
   const v = p.whoSwiped.saidYesVsActed;
   const max = Math.max(v.swipers, 1);
   const rows = [
@@ -585,25 +587,28 @@ function swipeToWaitlist(p: ResultsPayload): PdfBlock[] {
     { label: "Said yes", n: v.saidYes, text: `${v.saidYes} (${v.saidYesPct}%)`, color: "accent55" as const },
     { label: "Left an email", n: v.joined, text: `${v.joined} (${v.joinedPct}%)`, color: "accent" as const },
   ];
-  const head = wrapLines(v.headline, W, 9.5, true);
-  const note = wrapLines(v.note, W, 8.5);
+  const head = wrapLines(v.headline, width, 9.5, true);
+  const note = wrapLines(v.note, width, 8.5);
   const top = 16 + head.length * 12 + 4;
-  return [
-    draw(top + rows.length * 20 + note.length * 10 + 8, (c, x, y, w) => {
+  const labelW = width < 300 ? 66 : 80;
+  const valueW = width < 300 ? 58 : 76;
+  return {
+    height: top + rows.length * 20 + note.length * 10 + 8,
+    paint(c: PdfCanvas, x: number, y: number, w: number) {
       c.text("From swipe to waitlist", x, y + 10, 10.5, { bold: true, color: T.ink });
       c.text(`All ${v.swipers} swipers`, x + w, y + 10, 8.5, { color: T.mutedInk, align: "right" });
       head.forEach((l, i) => c.text(l, x, y + 24 + i * 12, 9.5, { bold: true, color: T.ink }));
       rows.forEach((r, i) => {
         const yy = y + top + i * 20;
         c.text(r.label, x, yy + 12, 9, { bold: true, color: T.ink });
-        const bx = x + 80;
-        const bw = w - 80 - 76;
+        const bx = x + labelW;
+        const bw = w - labelW - valueW;
         c.roundRect(bx, yy + 3, Math.max(5, (r.n / max) * bw), 12, 3, T[r.color]);
         c.text(r.text, x + w, yy + 12, 9, { bold: true, color: T.ink, align: "right" });
       });
       note.forEach((l, i) => c.text(l, x, y + top + rows.length * 20 + 9 + i * 10, 8.5, { color: T.mutedInk }));
-    }),
-  ];
+    },
+  };
 }
 
 /** Source and Interests bars side by side, each with its own title. */
@@ -620,12 +625,87 @@ function twoUp(left: { title: string; view: SegmentView; unit?: string }, right:
   });
 }
 
-function whoSwipedBlocks(p: ResultsPayload): PdfBlock[] {
+const CHART_H = 128;
+
+/**
+ * "Swipes by day" painter: swipes (ink), said yes (accent) and, when anyone joined, joined (dashed grey), with value
+ * labels. Sits next to "From swipe to waitlist" so the section keeps its two pages.
+ */
+function paintSwipesByDay(p: ResultsPayload, c: PdfCanvas, x: number, y: number, w: number, h: number) {
+  const v = p.whoSwiped.swipesByDay;
+  const days = v.days;
+  const n = days.length;
+  const series = [
+    { key: "swipes" as const, label: "Swipes", color: T.ink, width: 1.6, side: -1, dash: undefined as [number, number] | undefined },
+    { key: "saidYes" as const, label: "Said yes", color: T.accent, width: 1.6, side: 1, dash: undefined },
+    ...(v.hasJoined ? [{ key: "joined" as const, label: "Joined", color: T.mutedInk, width: 1.3, side: 1, dash: [3, 3] as [number, number] }] : []),
+  ];
+  card(c, x, y, w, h);
+  c.text("Swipes by day", x + 10, y + 16, 10.5, { bold: true, color: T.ink });
+  c.text(v.summary, x + w - 10, y + 16, 8, { color: T.mutedInk, align: "right", maxWidth: w - 20 - mw("Swipes by day", 10.5, true) - 8 });
+  // Legend under the title
+  let lx = x + 10;
+  for (const s of series) {
+    if (s.dash) for (let k = 0; k < 3; k++) c.line(lx + k * 6, y + 29, lx + k * 6 + 3.5, y + 29, s.color, 1.6);
+    else c.line(lx, y + 29, lx + 16, y + 29, s.color, 2);
+    c.text(s.label, lx + 21, y + 32, 8, { color: T.mutedInk });
+    lx += 21 + mw(s.label, 8) + 10;
+  }
+  const left = x + 28;
+  const right = x + w - 12;
+  const top = y + 46;
+  const bottom = y + h - 24;
+  const { max, ticks } = yScale(Math.max(...days.map((d) => d.swipes), 1));
+  const X = (i: number) => (n === 1 ? (left + right) / 2 : left + ((right - left) * i) / (n - 1));
+  const Y = (val: number) => bottom - ((bottom - top) * val) / max;
+  for (const t of ticks) {
+    c.line(left, Y(t), right, Y(t), T.border, 0.75);
+    c.text(String(t), left - 5, Y(t) + 3, 7.5, { color: T.mutedInk, align: "right" });
+  }
+  for (const i of axisIndexes(n, Math.max(2, Math.floor((right - left) / 52)))) {
+    c.text(days[i].label, X(i), bottom + 12, 7.5, { color: T.mutedInk, align: i === 0 && n > 1 ? "left" : i === n - 1 && n > 1 ? "right" : "center" });
+  }
+  const maxLabels = Math.max(2, Math.floor((right - left) / 18));
+  [...series].reverse().forEach((s) => {
+    const pts = days.map((d, i) => [X(i), Y(d[s.key])] as [number, number]);
+    if (s.dash) for (let i = 1; i < pts.length; i++) c.line(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], s.color, s.width, s.dash);
+    else c.polyline(pts, s.color, s.width);
+    if (n <= 31) pts.forEach(([px, py]) => c.circle(px, py, 2.2, s.color));
+    else c.circle(pts[n - 1][0], pts[n - 1][1], 2.2, s.color);
+  });
+  series.forEach((s, si) => {
+    const values = days.map((d) => d[s.key]);
+    for (const i of labelIndexes(values, maxLabels)) {
+      if (series.slice(0, si).some((o) => days[i][o.key] === values[i])) continue;
+      c.text(String(values[i]), Math.min(right, Math.max(left, X(i))), Y(values[i]) + (s.side === -1 || Y(values[i]) + 10 > bottom ? -5 : 10), 7.5, { bold: true, color: T.ink, align: "center" });
+    }
+  });
+}
+
+/** "From swipe to waitlist" on its own, or beside "Swipes by day" when there are dated swipes. */
+function swipeAndDayBlocks(p: ResultsPayload): PdfBlock[] {
+  const v = p.whoSwiped.swipesByDay;
+  if (v.totals.swipes === 0 || v.days.length === 0) {
+    const f = waitlistFunnel(p, W);
+    return [draw(f.height, f.paint)];
+  }
+  const half = (W - 12) / 2;
+  const f = waitlistFunnel(p, half);
+  const h = Math.max(f.height, CHART_H);
+  return [
+    draw(h, (c, x, y, w) => {
+      f.paint(c, x, y, half);
+      paintSwipesByDay(p, c, x + w - half, y, half, h);
+    }),
+  ];
+}
+
+export function whoSwipedBlocks(p: ResultsPayload): PdfBlock[] {
   const w = p.whoSwiped;
   const blocks: PdfBlock[] = [{ type: "pagebreak" }, titleBlock(`${p.deck.productName} · ${p.deck.label}`, "Audience & who swiped")];
   if (!w.hasData) return [...blocks, { type: "text", text: "No counted swipes yet, so there is nobody to show.", muted: true }];
   blocks.push(...locationBlocks(p));
-  blocks.push({ type: "heading", text: "Target users" }, ...targetBlocks(p), ...callout(w.target.insight), ...swipeToWaitlist(p));
+  blocks.push({ type: "heading", text: "Target users" }, ...targetBlocks(p), ...callout(w.target.insight), ...swipeAndDayBlocks(p));
 
   const s = w.source;
   const i = w.interests;

@@ -34,6 +34,8 @@ export interface ResponseInput {
   joined: boolean;
   valid: boolean;
   counted: boolean;
+  /** When the swipe was made (only the "Swipes by day" chart reads it). */
+  at?: Date;
 }
 
 export interface SwipeRow {

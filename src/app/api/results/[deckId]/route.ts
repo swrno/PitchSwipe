@@ -11,6 +11,7 @@ const NO_STORE = { "cache-control": "no-store" };
  * GET /api/results/[deckId]            full Results + Who swiped payload (aggregates only)
  * GET /api/results/[deckId]?view=switcher   the deck switcher list for the deck's product
  * GET /api/results/[deckId]?format=csv      the waitlist (people who claimed the reward) as CSV
+ * Add ?tz=<IANA zone> to bucket "Swipes by day" in the viewer's time zone (default Asia/Kolkata).
  *
  * Owner only: the deck store is scoped to the signed-in founder, so another founder's deck is a 404.
  * Founders see aggregates: no names, no raw IPs, and emails only for explicit waitlist claimants.
@@ -40,7 +41,7 @@ export async function GET(request: Request, { params }: Ctx) {
       return NextResponse.json(view, { headers: NO_STORE });
     }
 
-    const payload = await loadResults(who.ownerId, deckId);
+    const payload = await loadResults(who.ownerId, deckId, new Date(), url.searchParams.get("tz"));
     if (!payload) return NextResponse.json({ error: "Test not found." }, { status: 404, headers: NO_STORE });
     return NextResponse.json(payload, { headers: NO_STORE });
   } catch (error) {
