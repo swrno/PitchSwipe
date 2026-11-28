@@ -4,6 +4,7 @@ import { resolveOwnerId, readJson } from "@/features/decks/server/owner";
 import { limitKey, limitRequest } from "@/shared/lib/ratelimit";
 import type { Actor } from "@/features/ask/server/account";
 import { isChatId, isForeignChat, saveTurn } from "@/features/ask/server/history";
+import { resolveMentions } from "@/features/ask/server/account";
 import { buildAccountCtx, canAnswer, cleanChatMessages, resolvePage, runChat } from "@/features/ask";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,8 @@ interface ChatBody {
   theme?: unknown;
   /** The saved-chat id the browser keeps for this conversation. Saved under the signed-in uid only. */
   chatId?: unknown;
+  /** @mentions: [{ kind: "product" | "test", id }]. Each id is re-checked against the user's access. */
+  mentions?: unknown;
 }
 
 const clip = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
@@ -57,6 +60,7 @@ export async function POST(request: Request) {
       userText: [...messages].reverse().find((m) => m.role === "user")?.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ") ?? "",
       theme: theme?.mode === "light" || theme?.mode === "dark" ? { mode: theme.mode, presetId: clip(theme.presetId, 32) || "pitchswipe" } : undefined,
     };
+    actor.mentions = await resolveMentions(who.ownerId, body?.mentions);
     const [ctx, page] = await Promise.all([buildAccountCtx(actor), resolvePage(actor)]);
     return await runChat({
       ctx,

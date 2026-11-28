@@ -89,6 +89,8 @@ export interface DoneCard {
   text: string;
   href: string;
   linkLabel: string;
+  /** A one-time link only the user may copy (an invite link). Never sent to the model, never saved. */
+  copyText?: string;
 }
 
 export interface ChatStep {

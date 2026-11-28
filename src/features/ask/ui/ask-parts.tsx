@@ -1,9 +1,9 @@
-import type * as React from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 
 import { buttonVariants } from "@/shared/ui/button";
 import { NEW_DECK_HREF } from "@/shared/lib/nav";
-import { ArrowUpRight, CheckCircle2 } from "lucide-react";
+import { ArrowUpRight, Check, CheckCircle2, Copy } from "lucide-react";
 
 import { StatusText } from "@/features/decks/ui/primitives";
 import type { StatusTone } from "@/features/decks/status";
@@ -137,7 +137,7 @@ function ReviewAndShip({ c }: { c: Extract<RenderedComponent, { kind: "reviewAnd
 /* Account cards: every value is display text made by code from tool data. */
 
 /** Bordered card: title on the left, a small "Open" link on the right when there is a page. */
-function CardShell({ title, href, children, footer }: { title: string; href?: string; children: React.ReactNode; footer?: string | null }) {
+function CardShell({ title, href, children, footer }: { title: string; href?: string; children: ReactNode; footer?: string | null }) {
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-card" aria-label={title}>
       <header className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2">
@@ -254,18 +254,37 @@ function PageLink({ c }: { c: Extract<RenderedComponent, { kind: "pageLink" }> }
 }
 
 export function DoneCard({ c }: { c: Extract<RenderedComponent, { kind: "done" }> }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    if (!c.copyText) return;
+    try {
+      await navigator.clipboard.writeText(c.copyText);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // clipboard blocked: the link is not shown anywhere else, so the user can run the invite again
+    }
+  }
   return (
-    <section className="flex items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent-soft p-3.5">
+    <section className="space-y-2.5 rounded-xl border border-accent/40 bg-accent-soft p-3.5">
       <div className="flex min-w-0 items-start gap-2.5">
         <CheckCircle2 aria-hidden className="mt-0.5 size-5 shrink-0 text-accent" />
         <div className="min-w-0">
-          <p className="font-extrabold tracking-tight">Done: {c.title}</p>
+          <p className="text-sm font-semibold">{c.copyText ? c.title : `Done: ${c.title}`}</p>
           <p className="text-sm text-muted-foreground">{c.text}</p>
         </div>
       </div>
-      <Link href={c.href} className={cn(buttonVariants({ size: "sm" }), "shrink-0")}>
-        {c.linkLabel}
-      </Link>
+      <div className="flex flex-wrap gap-2">
+        {c.copyText && (
+          <button type="button" onClick={() => void copy()} className={cn(buttonVariants({ size: "sm" }), "gap-1.5")}>
+            {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
+            {copied ? "Copied" : "Copy link"}
+          </button>
+        )}
+        <Link href={c.href} className={cn(buttonVariants({ variant: c.copyText ? "outline" : "default", size: "sm" }))}>
+          {c.linkLabel}
+        </Link>
+      </div>
     </section>
   );
 }

@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { resolveOwnerId } from "@/features/decks/server/owner";
 import { limitRequest } from "@/shared/lib/ratelimit";
 import { resolvePage } from "@/features/ask";
+import { mentionChoices } from "@/features/ask/server/account";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export async function GET(request: Request) {
   const who = await resolveOwnerId(request);
   if ("response" in who) return who.response;
   try {
+    if (new URL(request.url).searchParams.get("mentions")) return NextResponse.json({ choices: await mentionChoices(who.ownerId) }, { headers: NO_STORE });
     const pathname = (new URL(request.url).searchParams.get("pathname") ?? "/").slice(0, 200);
     return NextResponse.json({ page: await resolvePage({ ownerId: who.ownerId, pathname }) }, { headers: NO_STORE });
   } catch (error) {

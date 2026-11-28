@@ -1,10 +1,11 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import { ArrowUp, Boxes, Check, ChevronRight, Clock, Copy, FlaskConical, Loader2, MessageSquare, Palette, Plus, Sparkles, Square, Trash2, UserPlus, X, type LucideIcon } from "lucide-react";
+import { ArrowUp, AtSign, Boxes, Check, ChevronRight, Clock, Copy, FlaskConical, Loader2, MessageSquare, Palette, Pencil, Plus, RefreshCw, Sparkles, Square, Trash2, UserPlus, X, type LucideIcon } from "lucide-react";
 
 import { useAuth } from "@/features/auth/ui/provider";
 import type { RenderedComponent } from "@/features/ask/types";
@@ -12,7 +13,9 @@ import { CLIENT_NAMES, pageTitleFor } from "@/features/ask/app-map";
 import { cn } from "@/shared/lib/utils";
 import { buttonVariants } from "@/shared/ui/button";
 
-import { askFetch, loadAskPage, loadChat, loadChats, removeChat, type AskPageInfo, type SavedChat } from "./api";
+import { askFetch, loadAskPage, loadChat, loadChats, loadMentionChoices, removeChat, type AskPageInfo, type MentionChoice, type SavedChat } from "./api";
+import { Markdown } from "./ask-markdown";
+import { followUps, type Chip } from "./follow-ups";
 import { RenderComponent, DoneCard } from "./ask-parts";
 import { currentThemeInfo, isActionTool, isClientTool, runClientTool } from "./client-tools";
 import { Skeleton } from "@/shared/ui/skeleton";
@@ -22,7 +25,10 @@ const STORE_PREFIX = "ps:ask:v1:";
 const MAX_STORED = 40;
 const CHAT_ID = "ask-pitchswipe";
 /** The page for the NEXT request (read when a request is made, so a resumed turn sees the page the user is on now). */
-const live = { pathname: "/", chatId: "" };
+const live = { pathname: "/", chatId: "", mentions: [] as { kind: string; id: string }[] };
+function setLiveMentions(list: { kind: string; id: string }[]) {
+  live.mentions = list;
+}
 const ACTIVE_PREFIX = "ps:ask:active:";
 const newChatId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `c${Date.now()}${Math.random().toString(36).slice(2)}`);
 
@@ -194,27 +200,43 @@ function ActionCard({ part, onAnswer }: { part: ToolPartLike; onAnswer: (id: str
   );
 }
 
-function AssistantMessage({ message, onAnswer }: { message: UIMessage; onAnswer: (id: string, approved: boolean) => void }) {
+function AssistantMessage({ message, onAnswer, onApproveAll }: { message: UIMessage; onAnswer: (id: string, approved: boolean) => void; onApproveAll: (ids: string[]) => void }) {
+  const tools = message.parts.filter(isToolPart) as unknown as ToolPartLike[];
+  // A read made to find the target of an action is a lookup, not an answer: one compact line, card on request.
+  const hasAction = tools.some((p) => isActionTool(toolName(p)));
+  const pending = tools.filter((p) => isActionTool(toolName(p)) && p.state === "approval-requested" && p.approval?.id);
   return (
     <div className="space-y-2">
+      {pending.length > 1 && (
+        <button type="button" onClick={() => onApproveAll(pending.map((p) => p.approval!.id))} className={cn(buttonVariants({ size: "sm" }), "w-full")}>
+          Approve all ({pending.length})
+        </button>
+      )}
       {message.parts.map((part, i) => {
-        if (part.type === "text") {
-          return part.text ? (
-            <p key={i} className="text-sm leading-relaxed">
-              {part.text}
-            </p>
-          ) : null;
-        }
+        if (part.type === "text") return part.text ? <Markdown key={i} text={part.text} /> : null;
         if (!isToolPart(part)) return null;
         const p = part as unknown as ToolPartLike;
         const name = toolName(p);
         if (name === "show") return <ShowPart key={i} part={p} />;
         if (isActionTool(name)) return <ActionCard key={i} part={p} onAnswer={onAnswer} />;
         const card = (p.output as { card?: RenderedComponent } | undefined)?.card;
+        const showCard = card && p.state === "output-available";
+        if (showCard && hasAction) {
+          return (
+            <details key={i} className="group space-y-2">
+              <summary className="cursor-pointer list-none text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
+                <ToolLine part={p} />
+              </summary>
+              <div className="pt-2">
+                <RenderComponent c={card} />
+              </div>
+            </details>
+          );
+        }
         return (
           <div key={i} className="space-y-2">
             <ToolLine part={p} />
-            {card && p.state === "output-available" ? <RenderComponent c={card} /> : null}
+            {showCard ? <RenderComponent c={card} /> : null}
           </div>
         );
       })}
@@ -239,7 +261,16 @@ function saveStored(uid: string, messages: UIMessage[]) {
     // Only settled parts: a half-streamed tool call can never resume after a reload.
     const settled = messages.slice(-MAX_STORED).map((m) => ({
       ...m,
-      parts: m.parts.filter((p) => !isToolPart(p) || (p as unknown as ToolPartLike).state !== "input-streaming"),
+      parts: m.parts
+        .filter((p) => !isToolPart(p) || (p as unknown as ToolPartLike).state !== "input-streaming")
+        // An invite link is shown once and never kept (not even in this tab's storage).
+        .map((p) => {
+          const out = (p as unknown as ToolPartLike).output as { done?: { copyText?: string } } | undefined;
+          if (!out?.done?.copyText) return p;
+          const { copyText: _c, ...done } = out.done;
+          void _c;
+          return { ...p, output: { ...out, done } } as typeof p;
+        }),
     }));
     window.sessionStorage.setItem(STORE_PREFIX + uid, JSON.stringify(settled));
   } catch {
@@ -402,6 +433,7 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
             messages: messages.slice(-14).map((m, i, all) => (i === all.length - 1 ? m : { ...m, parts: m.parts.filter((p) => p.type === "text") })),
             pathname: live.pathname,
             chatId: live.chatId,
+            mentions: live.mentions,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             theme: currentThemeInfo(),
           },
@@ -410,7 +442,7 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
     [],
   );
 
-  const { messages, sendMessage, status, stop, error, setMessages, addToolApprovalResponse, addToolOutput } = useChat({
+  const { messages, sendMessage, regenerate, status, stop, error, setMessages, addToolApprovalResponse, addToolOutput } = useChat({
     id: CHAT_ID,
     transport,
     sendAutomaticallyWhen: ({ messages: all }) => {
@@ -440,6 +472,10 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
   const [copied, setCopied] = React.useState(false);
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
   const endRef = React.useRef<HTMLDivElement>(null);
+  const asideRef = React.useRef<HTMLElement>(null);
+  const [choices, setChoices] = React.useState<MentionChoice[] | null>(null);
+  const [picked, setPicked] = React.useState<MentionChoice[]>([]);
+  const [mentionIdx, setMentionIdx] = React.useState(0);
   const restoredFor = React.useRef<string | null>(null);
 
   const refreshRecent = React.useCallback(() => {
@@ -518,7 +554,8 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
   React.useEffect(() => {
     if (!open) return;
     inputRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Esc closes the panel only while focus is inside it (so it never fights a dialog or menu elsewhere).
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && asideRef.current?.contains(document.activeElement) && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
@@ -530,9 +567,42 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
   function send(question: string) {
     const q = question.trim().slice(0, MAX_QUESTION);
     if (!q || busy) return;
+    // Only mentions still in the text go along; the server re-checks every id against the user's access.
+    setLiveMentions(picked.filter((m) => q.includes(`@${m.label}`)).map((m) => ({ kind: m.kind, id: m.id })));
     setText("");
+    setPicked([]);
     setView("chat");
     void sendMessage({ text: q });
+  }
+
+  function runChip(c: Chip) {
+    if (c.href) router.push(c.href);
+    else if (c.text) send(c.text);
+  }
+
+  /** Put the last question back in the box and drop it and its answer, so the user can fix it and send again. */
+  function editLast() {
+    if (busy) return;
+    const at = messages.map((m) => m.role).lastIndexOf("user");
+    if (at < 0) return;
+    setText(messages[at].parts.map((p) => (p.type === "text" ? p.text : "")).join(""));
+    setMessages(messages.slice(0, at));
+    inputRef.current?.focus();
+  }
+
+  // @ mentions: the word being typed after an "@" at the end of the text.
+  const mentionQuery = /(^|\s)@([^@\n]{0,30})$/.exec(text)?.[2] ?? null;
+  const mentionList =
+    mentionQuery === null ? [] : (choices ?? []).filter((c) => c.label.toLowerCase().includes(mentionQuery.toLowerCase())).slice(0, 6);
+  React.useEffect(() => {
+    if (mentionQuery !== null && choices === null) loadMentionChoices().then(setChoices).catch(() => setChoices([]));
+  }, [mentionQuery, choices]);
+
+  function pickMention(c: MentionChoice) {
+    setText((t) => t.replace(/(^|\s)@([^@\n]{0,30})$/, `$1@${c.label} `));
+    setPicked((list) => (list.some((m) => m.id === c.id) ? list : [...list, c]));
+    setMentionIdx(0);
+    inputRef.current?.focus();
   }
 
   function newChat() {
@@ -580,9 +650,15 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
 
   const chip = page?.testLabel ?? page?.productName ?? (page?.page && page.page !== "Unknown page" ? page.page : pageTitleFor(pathname));
   const { width, dragging, handleProps } = useSplitWidth(open);
+  const lastUserIndex = messages.map((m) => m.role).lastIndexOf("user");
+  // Steps update live while tools run; the text waits for the number check, so show a shimmer until it arrives.
+  const lastMsg = messages[messages.length - 1];
+  const lastPart = lastMsg?.role === "assistant" ? lastMsg.parts[lastMsg.parts.length - 1] : undefined;
+  const typing = status === "submitted" || (status === "streaming" && !(lastPart?.type === "text" && lastPart.text));
 
   return (
     <aside
+      ref={asideRef}
       aria-label="Ask PitchSwipe"
       aria-hidden={!open}
       inert={!open}
@@ -689,27 +765,59 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
             )}
           </div>
         ) : (
-          messages.map((m) =>
+          messages.map((m, mi) =>
             m.role === "user" ? (
-              <div key={m.id} className="flex justify-end">
+              <div key={m.id} className="group flex flex-col items-end gap-1">
                 <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-md bg-muted px-3.5 py-2 text-sm text-foreground">
                   {m.parts.map((p) => (p.type === "text" ? p.text : "")).join("")}
                 </p>
+                {mi === lastUserIndex && !busy && (
+                  <button type="button" onClick={editLast} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <Pencil aria-hidden className="size-3" />
+                    Edit and resend
+                  </button>
+                )}
               </div>
             ) : (
-              <AssistantMessage key={m.id} message={m} onAnswer={(id, approved) => void addToolApprovalResponse({ id, approved })} />
+              <div key={m.id} className="space-y-2">
+                <AssistantMessage message={m} onAnswer={(id, approved) => void addToolApprovalResponse({ id, approved })} onApproveAll={(ids) => ids.forEach((id) => void addToolApprovalResponse({ id, approved: true }))} />
+                {mi === messages.length - 1 && !busy && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {followUps(m.parts as unknown as { type: string; state?: string; output?: unknown }[]).map((c) => (
+                      <button key={c.label} type="button" onClick={() => runChip(c)} className="rounded-full border border-border bg-background px-3 py-1 text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        {c.label}
+                      </button>
+                    ))}
+                    <button type="button" onClick={() => void regenerate()} className="ml-auto flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <RefreshCw aria-hidden className="size-3" />
+                      Regenerate
+                    </button>
+                  </div>
+                )}
+              </div>
             ),
           )
         )}
-        {view === "chat" && status === "submitted" && (
+        {view === "chat" && typing && (
           <div role="status" aria-label="Thinking" className="space-y-2">
             <span className="sr-only">Thinking…</span>
-            <Skeleton className="h-10 w-[70%] rounded-xl" />
+            <Skeleton className="h-4 w-[55%] rounded-full" />
+            <Skeleton className="h-4 w-[35%] rounded-full" />
           </div>
         )}
         {view === "chat" && error && (
           <p role="alert" className="rounded-lg bg-muted px-3.5 py-2.5 text-sm text-foreground">
-            Could not answer that. Try again.
+            {uid ? (
+              "Could not answer that. Try again."
+            ) : (
+              <>
+                Ask PitchSwipe works with your products and tests.{" "}
+                <Link href={`/login?next=${encodeURIComponent(pathname)}`} className="font-medium underline underline-offset-2 hover:text-accent">
+                  Sign in
+                </Link>{" "}
+                to use it.
+              </>
+            )}
           </p>
         )}
         <div ref={endRef} />
@@ -722,6 +830,19 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
         }}
         className="border-t border-border px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       >
+        {mentionList.length > 0 && (
+          <ul role="listbox" aria-label="Mention a product or test" className="mb-2 overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+            {mentionList.map((c, i) => (
+              <li key={c.id} role="option" aria-selected={i === mentionIdx}>
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => pickMention(c)} className={cn("flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted", i === mentionIdx && "bg-muted")}>
+                  <AtSign aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{c.kind}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="flex items-end gap-2">
           <label htmlFor="ask-input" className="sr-only">
             Ask PitchSwipe
@@ -733,6 +854,18 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
             rows={1}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
+              if (mentionList.length) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setMentionIdx((i) => (i + (e.key === "ArrowDown" ? 1 : mentionList.length - 1)) % mentionList.length);
+                  return;
+                }
+                if (e.key === "Enter" || e.key === "Tab") {
+                  e.preventDefault();
+                  pickMention(mentionList[Math.min(mentionIdx, mentionList.length - 1)]);
+                  return;
+                }
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 send(text);
@@ -740,7 +873,7 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
             }}
             disabled={busy}
             maxLength={MAX_QUESTION}
-            placeholder="Ask or tell me what to do..."
+            placeholder="Ask anything, or type @ to mention a test"
             className="max-h-32 min-h-10 min-w-0 flex-1 resize-none rounded-lg border border-border bg-card px-3 py-2 text-base outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
           />
           {busy ? (

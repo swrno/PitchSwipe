@@ -29,6 +29,8 @@ export interface Done {
   text: string;
   href: string;
   linkLabel: string;
+  /** Invite link when no email went out: shown with a Copy button to the owner only. */
+  copyText?: string;
 }
 export interface ActionDef {
   name: string;
@@ -202,7 +204,10 @@ export const ACTIONS: ActionDef[] = [
       const p = findProduct(await getOverview(actor.ownerId), a.product);
       const { mailerFromEnv } = await import("@/features/export/server/mailer");
       const r = must(await inviteMember(actor.ownerId, p.id, { email: a.email }, { baseUrl: actor.baseUrl, mailer: mailerFromEnv() }));
-      return { title: "Invite created", text: r.emailed ? `An invite email went to ${String(a.email)}.` : `No email could be sent. Copy the invite link from the team page for ${String(a.email)}.`, href: productHref(p.id), linkLabel: "Open team" };
+      // The invite service's own link (the same one the team page gets): only the owner reaches this far, and it is shown once.
+      return r.emailed
+        ? { title: "Invite sent", text: `An invite email went to ${String(a.email)}.`, href: productHref(p.id), linkLabel: "Open team" }
+        : { title: "Invite link ready", text: `No email provider is set up, so copy the link and send it to ${String(a.email)} yourself. It works once and expires in 14 days.`, href: productHref(p.id), linkLabel: "Open team", copyText: r.inviteUrl };
     },
   },
   {

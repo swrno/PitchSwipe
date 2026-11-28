@@ -37,6 +37,17 @@ export interface ChatStore {
 type Part = Record<string, unknown>;
 const SETTLED_TOOL_STATES = new Set(["output-available", "output-error", "output-denied", "approval-responded"]);
 
+/** An invite link is shown once to its owner: it is never saved with the chat. */
+function withoutSecrets(output: unknown): unknown {
+  const done = (output as { done?: Record<string, unknown> } | undefined)?.done;
+  if (done && typeof done === "object" && "copyText" in done) {
+    const { copyText: _c, ...rest } = done;
+    void _c;
+    return { ...(output as object), done: rest };
+  }
+  return output;
+}
+
 function cleanPart(p: Part): Part | null {
   const type = typeof p.type === "string" ? p.type : "";
   if (type === "text") return typeof p.text === "string" && p.text ? { type, text: p.text.slice(0, 4000) } : null;
@@ -49,7 +60,7 @@ function cleanPart(p: Part): Part | null {
     toolCallId: p.toolCallId,
     state: p.state,
     input: p.input,
-    output: p.output,
+    output: withoutSecrets(p.output),
     errorText: p.errorText,
     // Signatures are stripped: an approval is only ever answered in the live stream.
     ...(approval ? { approval: { id: approval.id, approved: approval.approved, requestReason: approval.requestReason, reason: approval.reason } } : {}),
