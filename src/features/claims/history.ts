@@ -61,7 +61,7 @@ export function toHistoryItem(
     product: deck?.product.name ?? "Removed product",
     variable: deck ? (TEST_VARIABLE_LABELS[deck.variable as TestVariable] ?? "") : "",
     headline,
-    answer: answer.answer === "yes" ? "yes" : "no",
+    answer: answer.answer === "positive" || answer.answer === "yes" ? "yes" : "no",
     // An unpaid card is the only thing the wallet note marks as unpaid; a credited paid answer earned money.
     paid: entry ? entry.note !== "unpaid" : false,
     earnedRs,

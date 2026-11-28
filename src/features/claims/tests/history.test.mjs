@@ -10,7 +10,7 @@ const row = (i, extra = {}) => ({
   responseId: `r${i}`,
   deckId: deck.id,
   cardId: deck.cards[0].id,
-  answer: i % 2 ? "yes" : "no",
+  answer: i % 2 ? "positive" : "negative", // what the swipe store saves
   valid: true,
   counted: true,
   createdAt: new Date(Date.UTC(2026, 10, 20, 12, 0, 0) - i * 60_000),
