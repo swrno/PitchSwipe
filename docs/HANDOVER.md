@@ -187,6 +187,9 @@ enter the passphrase, copy the result to the VM as `/root/pitchswipe-restore.arc
 run the commands below with `--archive=/root/pitchswipe-restore.archive.gz`. The full steps are under "Restore from an
 off-site copy" in [infra/vm/README.md](../infra/vm/README.md).
 
+The restore commands below assume the database is named `pitchswipe`, as in `MONGODB_URI` today; if the URI ever
+names another database, change `pitchswipe.*` in them to match.
+
 **A restore has never been rehearsed.** Rehearse one into a scratch database on the VM's own MongoDB, which the site
 no longer uses, so the live data is not touched. First check that its `admin` user is allowed to restore (in mongosh,
 `db.getSiblingDB("admin").getUser("admin")` should show `root`, `restore` or `readWriteAnyDatabase`):

@@ -17,6 +17,9 @@ die() { echo "$ME: $*" >&2; exit 1; }
 # with "&" in it is not valid shell unless quoted. Strip one pair of surrounding quotes, as systemd does.
 line="$(grep -E '^MONGODB_URI=' "$ENV_FILE" | tail -n 1 || true)"
 uri="${line#MONGODB_URI=}"
+# Trim surrounding whitespace first, as systemd does, so a quoted value followed by a space still loses its quotes.
+uri="${uri#"${uri%%[![:space:]]*}"}"
+uri="${uri%"${uri##*[![:space:]]}"}"
 re_dq='^"(.*)"$'
 re_sq="^'(.*)'\$"
 if [[ "$uri" =~ $re_dq || "$uri" =~ $re_sq ]]; then uri="${BASH_REMATCH[1]}"; fi
