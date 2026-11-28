@@ -11,7 +11,8 @@ import { csvCell, parseCsv, toCsv } from "../csv";
 import { createResendMailer, mailerFromEnv, type MailMessage, type Mailer } from "../server/mailer";
 import { buildPdf, DEFAULT_THEME, pdfSafe } from "../pdf";
 import { parseTheme, themeParam } from "../theme";
-import { reportDocument } from "../report";
+import { reportDocument, whoSwipedBlocks } from "../report";
+import { buildSwipesByDay } from "@/features/results/daily";
 import { parseExportRequest, runExport } from "../server/service";
 import { stampLabel, stampSlug, versionTag } from "../stamp";
 import { summaryCsv, summaryXlsx } from "../summary";
@@ -295,6 +296,23 @@ describe("report PDF", () => {
     assert.match(pdf, /Headline B is in the lead\./);
     assert.match(pdf, /Lead:/);
     assert.doesNotMatch(pdf, EMAIL);
+  });
+
+  it("draws Swipes by day and keeps Audience & who swiped within two pages", () => {
+    const deck = deckData();
+    const rows = Array.from({ length: 400 }, (_, i) => ({ at: new Date(NOW.getTime() - ((i * 7919) % (75 * 24 * 60)) * 60_000), saidYes: i % 3 === 0, joined: i % 11 === 0 }));
+    const payload = { ...deck.payload, whoSwiped: { ...deck.payload.whoSwiped, swipesByDay: buildSwipesByDay(rows, NOW, "Asia/Kolkata") } };
+    assert.equal(payload.whoSwiped.swipesByDay.days.length, 60);
+    const doc = reportDocument({ productName: "Voice Khata", scopeText: "this deck", decks: [{ ...deck, payload }], now: NOW });
+    const pdf = buildPdf(doc).toString("latin1");
+    assert.ok(pdf.includes("(Swipes by day)"));
+    assert.ok(pdf.includes(`(${payload.whoSwiped.swipesByDay.summary})`));
+    const section = whoSwipedBlocks(payload).slice(1); // without the leading page break
+    const pages = Number(/\/Count (\d+)/.exec(buildPdf({ title: "s", footer: "f", created: NOW, blocks: section }).toString("latin1"))![1]);
+    const without = whoSwipedBlocks(deck.payload).slice(1);
+    const before = Number(/\/Count (\d+)/.exec(buildPdf({ title: "s", footer: "f", created: NOW, blocks: without }).toString("latin1"))![1]);
+    assert.equal(before, 2, "section is two pages without the chart");
+    assert.ok(pages <= 2, `section takes ${pages} pages`);
   });
 
   it("is coloured, drawn with vectors and has a section for each chart", () => {

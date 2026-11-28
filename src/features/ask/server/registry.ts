@@ -137,6 +137,25 @@ const showSchema = z.object({
     .max(6),
 });
 
+/**
+ * What the MODEL sees of a tool result. The card is for the screen only (it repeats the data), and an invite link is a secret
+ * for the user, so neither goes back to the model. This is also where most of the token saving comes from.
+ */
+export function forModel(output: unknown): { type: "json"; value: never } {
+  if (output && typeof output === "object") {
+    const { card: _card, ...rest } = output as Record<string, unknown>;
+    void _card;
+    const done = rest.done as Record<string, unknown> | undefined;
+    if (done && "copyText" in done) {
+      const { copyText: _c, ...safe } = done;
+      void _c;
+      rest.done = { ...safe, linkReady: true };
+    }
+    return { type: "json", value: rest as never };
+  }
+  return { type: "json", value: output as never };
+}
+
 /* Running a step ------------------------------------------------------------------------- */
 
 async function step(run: ChatRun, name: string, args: Record<string, unknown>, fn: (ref: string) => Promise<ToolOutput & { card?: RenderedComponent }>) {
@@ -167,8 +186,9 @@ export function buildChatTools(run: ChatRun): ToolSet {
 
   for (const def of ASK_TOOLS) {
     tools[def.name] = tool({
-      description: `${def.description} Args: ${def.args}`,
+      description: def.description,
       inputSchema: INPUT_SCHEMAS[def.name] ?? z.object({}),
+      toModelOutput: ({ output }) => forModel(output),
       execute: (input) =>
         step(run, def.name, input as Record<string, unknown>, async (ref) => {
           const args = { ...(input as Record<string, unknown>) };
@@ -187,13 +207,14 @@ export function buildChatTools(run: ChatRun): ToolSet {
     tools[name] = tool({
       description: ACCOUNT_DESC[name],
       inputSchema: ACCOUNT_SCHEMAS[name] as z.ZodObject,
+      toModelOutput: ({ output }) => forModel(output),
       execute: (input: unknown) => step(run, name, input as Record<string, unknown>, (ref) => (ACCOUNT_RUN[name] as AccountRunner)(input as Record<string, unknown>, needActor(run), ref)),
     });
   }
 
   tools.show = tool({
     description:
-      "Draw results components in the chat from tool results you already have. Code builds every number. Call it once after the results tools, then write 1 to 2 sentences. Account tools (lists, plan, wallet) draw their own cards: do not call show for them.",
+      "Draw results components from results tools you already called. Once, then 1 or 2 sentences. Not for lists, plan or wallet: those draw their own cards.",
     inputSchema: showSchema,
     async execute(input: z.infer<typeof showSchema>): Promise<{ components: RenderedComponent[]; notes: string[] }> {
       const built = buildComponents(run.steps, input.components as ComponentSpec[]);
@@ -205,9 +226,10 @@ export function buildChatTools(run: ChatRun): ToolSet {
   // Actions: approval first (needsApproval), then the service call. The result is the only proof the model may cite.
   for (const def of ACTIONS) {
     tools[def.name] = tool({
-      description: `${def.description} The user must approve it in the chat first; do not say it is done until the tool result says so.`,
+      description: `${def.description} Needs the user's approval first.`,
       inputSchema: def.input,
       needsApproval: true,
+      toModelOutput: ({ output }) => forModel(output),
       async execute(input): Promise<{ ok: true; done: Done } | { ok: false; error: string }> {
         try {
           return { ok: true, done: await def.run(input as Record<string, unknown>, needActor(run)) };

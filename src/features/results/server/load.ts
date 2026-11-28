@@ -14,6 +14,7 @@ import type { DeckRecord } from "@/features/decks/types";
 import type { Industry, State } from "@/shared/lib/lists";
 import type { Answer, FlagsmithExperimentResults, ResponseSource } from "@/types";
 
+import { dailyRows, type DailyRow } from "../daily";
 import { aggregateSwipes, toSwipeRows, type DeckAggregates, type ResponseInput } from "../aggregate";
 import { VARIABLE_NOUN, cardMetas, deckTitle, switcherStatusText } from "../cards";
 import { buildVerdict, waitlistCsv, type CardMeta, type ClaimantInput } from "../leaderboard";
@@ -93,6 +94,7 @@ async function loadFlagsmith(
 interface MongoData {
   aggregates: DeckAggregates;
   claimants: ClaimantInput[];
+  daily: DailyRow[];
   cardIds: Record<string, string>;
 }
 
@@ -125,7 +127,7 @@ async function loadMongo(deckId: string, cards: CardMeta[]): Promise<MongoData> 
 
   // Only counted swipes count; `ip` is never selected.
   const responses = (await Response.find({ deckId, counted: true, valid: true })
-    .select("swiperId cardId source isTargetUser answer region valid counted")
+    .select("swiperId cardId source isTargetUser answer region valid counted createdAt")
     .lean()) as unknown as Row[];
   const claims = (await Claim.find({ deckId }).select("cardId email createdAt").lean()) as unknown as Row[];
 
@@ -155,6 +157,7 @@ async function loadMongo(deckId: string, cards: CardMeta[]): Promise<MongoData> 
         joined: user ? claimEmails.has(str(user.email).toLowerCase()) : false,
         valid: r.valid === true,
         counted: r.counted === true,
+        at: r.createdAt instanceof Date ? r.createdAt : undefined,
       },
     ];
   });
@@ -168,12 +171,13 @@ async function loadMongo(deckId: string, cards: CardMeta[]): Promise<MongoData> 
   return {
     aggregates: aggregateSwipes(toSwipeRows(inputs), cards.map((c) => c.key)),
     claimants,
+    daily: dailyRows(inputs),
     cardIds: byKey,
   };
 }
 
 /** The whole Results payload for one deck, or null when the deck is not the caller's. */
-export async function loadResults(ownerId: string, deckId: string, now: Date = new Date()): Promise<ResultsPayload | null> {
+export async function loadResults(ownerId: string, deckId: string, now: Date = new Date(), timeZone?: string | null): Promise<ResultsPayload | null> {
   const store = await getStore();
   const loaded = await loadDeck(store, ownerId, deckId);
   if (!loaded) return null;
@@ -194,6 +198,8 @@ export async function loadResults(ownerId: string, deckId: string, now: Date = n
     reward,
     targetRoles,
     now,
+    dailyRows: data.daily,
+    timeZone,
   });
 }
 

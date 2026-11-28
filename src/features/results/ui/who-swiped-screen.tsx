@@ -24,6 +24,7 @@ import {
   StateMap,
   TotalBox,
 } from "./segment-parts";
+import { SwipesByDayPanel } from "./swipes-by-day-chart";
 import { WhoSwipedSkeleton } from "@/shared/ui/page-skeletons";
 
 function LocationPanel({ data }: { data: ResultsPayload }) {
@@ -339,11 +340,12 @@ export function WhoSwipedSection({ data }: { data: ResultsPayload }) {
                 ["target", "Target users", <TargetPanel key="t" data={data} />],
                 ["source", "Source", <SourcePanel key="s" data={data} />],
                 ["interests", "Interests", <InterestsPanel key="i" data={data} />],
+                ["daily", "Swipes by day", <SwipesByDayPanel key="d" view={whoSwiped.swipesByDay} />],
               ] as const
             ).map(([id, label, node]) => ({
               id,
               label,
-              size: "half" as const,
+              size: id === "daily" ? ("full" as const) : ("half" as const),
               className: show(id),
               node: (
                 <div id={`who-panel-${id}`} role="tabpanel" aria-labelledby={`who-tab-${id}`}>

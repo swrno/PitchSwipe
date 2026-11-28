@@ -20,6 +20,8 @@ export interface Actor {
   /** The user's latest message: digits in drafted copy must come from it. */
   userText: string;
   theme?: { mode: "light" | "dark"; presetId: string };
+  /** @mentions the user picked, already checked against their access (see resolveMentions). */
+  mentions?: { kind: "product" | "test"; id: string; label: string }[];
   now?: () => Date;
 }
 
@@ -62,6 +64,36 @@ export function findTest(overview: DecksOverview, token: unknown, productToken?:
   if (hits.length === 1) return hits[0];
   if (hits.length === 0) throw new AmbiguousError(`No test matches "${t.slice(0, 60)}".`);
   throw new AmbiguousError(`Several tests match "${t.slice(0, 60)}": ${hits.slice(0, 6).map((x) => `${x.product.name} ${x.test.label} (${x.test.statusLabel}, ${x.test.id})`).join("; ")}. Ask the user which one.`);
+}
+
+/** The @mentions that are really this user's: an id must be in their own overview (owner or co-founder). Anything else is dropped. */
+export async function resolveMentions(ownerId: string, raw: unknown): Promise<NonNullable<Actor["mentions"]>> {
+  if (!Array.isArray(raw)) return [];
+  const wanted = raw.slice(0, 5).filter((m): m is { kind: "product" | "test"; id: string } => !!m && (m.kind === "product" || m.kind === "test") && typeof m.id === "string" && m.id.length <= 64);
+  if (!wanted.length) return [];
+  const overview = await getOverview(ownerId);
+  const out: NonNullable<Actor["mentions"]> = [];
+  for (const m of wanted) {
+    if (m.kind === "product") {
+      const p = overview.products.find((x) => x.id === m.id);
+      if (p) out.push({ kind: "product", id: p.id, label: p.name });
+    } else {
+      for (const p of overview.products) {
+        const t = p.decks.find((d) => d.id === m.id);
+        if (t) out.push({ kind: "test", id: t.id, label: `${p.name} ${t.label}` });
+      }
+    }
+  }
+  return out;
+}
+
+/** What the @ picker offers: the user's products and tests with their ids. */
+export async function mentionChoices(ownerId: string): Promise<{ kind: "product" | "test"; id: string; label: string }[]> {
+  const overview = await getOverview(ownerId);
+  return overview.products.flatMap((p) => [
+    { kind: "product" as const, id: p.id, label: p.name },
+    ...p.decks.map((t) => ({ kind: "test" as const, id: t.id, label: `${p.name} ${t.label}` })),
+  ]).slice(0, 80);
 }
 
 /* Current page ------------------------------------------------------------------------- */

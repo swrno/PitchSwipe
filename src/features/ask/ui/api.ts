@@ -65,3 +65,17 @@ export async function removeChat(chatId: string): Promise<boolean> {
   const res = await askFetch(`/api/chat/history/${encodeURIComponent(chatId)}`, { method: "DELETE" });
   return res.ok;
 }
+
+export interface MentionChoice {
+  kind: "product" | "test";
+  id: string;
+  label: string;
+}
+
+/** The user's products and tests for the @ picker. */
+export async function loadMentionChoices(): Promise<MentionChoice[]> {
+  const res = await askFetch("/api/ask?mentions=1");
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => ({}))) as { choices?: MentionChoice[] };
+  return data.choices ?? [];
+}

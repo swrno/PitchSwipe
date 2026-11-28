@@ -19,6 +19,19 @@ export function AskFab() {
   const [mounted, setMounted] = React.useState(false);
   const close = React.useCallback(() => setOpen(false), []);
 
+  // Cmd/Ctrl+K toggles the panel from anywhere in the app.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setMounted(true);
+        setOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
     <>
       {!open && (

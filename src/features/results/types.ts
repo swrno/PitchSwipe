@@ -6,6 +6,7 @@
 import type { DemandCurveData } from "@/features/demand-curve";
 import type { State, TestVariable } from "@/shared/lib/lists";
 import type { DeckStatus, PriceMode } from "@/types";
+import type { SwipesByDay } from "./daily";
 
 export const LEADER_FILTERS = ["everyone", "target", "link"] as const;
 export type LeaderFilter = (typeof LEADER_FILTERS)[number];
@@ -16,7 +17,7 @@ export const LEADER_FILTER_LABELS: Record<LeaderFilter, string> = {
   link: "Your link only",
 };
 
-export const WHO_TABS = ["location", "target", "source", "interests"] as const;
+export const WHO_TABS = ["location", "target", "source", "interests", "daily"] as const;
 export type WhoTab = (typeof WHO_TABS)[number];
 
 export const WHO_TAB_LABELS: Record<WhoTab, string> = {
@@ -24,6 +25,7 @@ export const WHO_TAB_LABELS: Record<WhoTab, string> = {
   target: "Target users",
   source: "Source",
   interests: "Interests",
+  daily: "By day",
 };
 
 export interface LeaderRow {
@@ -153,6 +155,8 @@ export interface WhoSwipedView {
   source: SourceTab;
   interests: InterestsTab;
   saidYesVsActed: SaidYesVsActed;
+  /** Per-day swipes for the "Swipes by day" line chart. */
+  swipesByDay: SwipesByDay;
 }
 
 export interface ClaimantView {

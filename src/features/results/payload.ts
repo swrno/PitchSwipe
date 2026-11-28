@@ -17,6 +17,7 @@ import {
   type CardMeta,
   type ClaimantInput,
 } from "./leaderboard";
+import { buildSwipesByDay, type DailyRow } from "./daily";
 import { joinRate } from "./rules";
 import { buildSegmentView } from "./segments";
 import { STATE_TILES } from "./state-tiles";
@@ -49,6 +50,10 @@ export interface PayloadInput {
   reward: string | null;
   targetRoles: string[];
   now: Date;
+  /** Counted swipes with their time, for "Swipes by day". Empty when unknown. */
+  dailyRows?: readonly DailyRow[];
+  /** Viewer's IANA time zone; validated, falls back to Asia/Kolkata. */
+  timeZone?: string | null;
 }
 
 const rateRow = (t: Tally) => ({ ...t, rate: joinRate(t.joined, t.swipers) });
@@ -230,6 +235,7 @@ export function buildResultsPayload(input: PayloadInput): ResultsPayload {
     source: buildSource(agg, cards, verdict.leaderLabel),
     interests: buildInterests(agg),
     saidYesVsActed: saidYesVsActed(agg.total),
+    swipesByDay: buildSwipesByDay(input.dailyRows ?? [], input.now, input.timeZone),
   };
 
   let priceCurve = null;

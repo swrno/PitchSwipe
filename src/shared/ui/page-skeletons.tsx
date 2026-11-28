@@ -377,6 +377,7 @@ export function WhoSwipedSkeleton() {
         <SkeletonCard><SkeletonText lines={4} /></SkeletonCard>
         <SkeletonCard><SkeletonText lines={4} /></SkeletonCard>
         <SkeletonCard><SkeletonText lines={4} /></SkeletonCard>
+        <SkeletonCard><Skeleton className="h-40 w-full rounded-lg" /><Skeleton className="mt-3 h-3.5 w-48 max-w-full" /></SkeletonCard>
       </div>
     </SkeletonRegion>
   );
