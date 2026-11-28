@@ -192,11 +192,12 @@ export function InsightCard({ insight }: { insight: InsightView }) {
   );
 }
 
+/** Four steps of the theme accent over the card colour, so the map follows every theme preset and dark mode. */
 const BUCKET_STYLE = [
-  "bg-[#8ee8a8] text-[#14532d]",
-  "bg-[#2fcf6b] text-[#0b3d1f]",
-  "bg-[#168a3d] text-white",
-  "bg-[#14532d] text-white",
+  "bg-[color-mix(in_oklab,var(--accent)_22%,var(--card))] text-foreground",
+  "bg-[color-mix(in_oklab,var(--accent)_45%,var(--card))] text-foreground",
+  "bg-[color-mix(in_oklab,var(--accent)_72%,var(--card))] text-accent-foreground",
+  "bg-accent text-accent-foreground",
 ] as const;
 const LEGEND = ["under 10%", "10 to 14%", "15 to 19%", "20% or more"] as const;
 
