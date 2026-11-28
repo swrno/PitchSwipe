@@ -19,13 +19,25 @@ import {
   type ResultsToolResult,
   type SegmentsToolResult,
 } from "./server/tools";
+import { salvageSentences } from "./server/salvage";
 import { COMPONENT_NAMES, type AskAnswer, type BarRow, type ChatStep, type ComponentSpec, type RenderedComponent } from "./types";
 
 export const FALLBACK_TEXT = "I could not check the numbers in my wording, so I am showing only the data.";
+/** The wording failed the number check and nothing could be drawn either: do not claim that data is shown. */
+export const NO_DATA_TEXT = "I could not put that into words I can stand behind. Try asking again, or pick one of the suggested questions.";
 export const NO_ANSWER_TEXT = "I could not answer that from your results. Try one of the suggested questions.";
 export const MAX_COMPONENTS = 6;
 const MAX_TEXT = 700;
 const BAR_FILL = 0.88;
+
+/**
+ * Where internal trace lines go ("Hid a card: ...", "Skipped statRow: ..."). They explain to a developer why code left
+ * something out; they are never part of an answer, a card or a tool result the browser receives. Dev log only.
+ */
+export type TraceLog = (line: string) => void;
+export const devTrace: TraceLog = (line) => {
+  if (process.env.NODE_ENV !== "production") console.info(`ask: ${line}`);
+};
 
 export interface ProviderInfo {
   name: string;
@@ -216,7 +228,10 @@ function insightFor(spec: ComponentSpec, step: ToolStep, steps: ToolStep[], n: n
 
 export interface BuiltComponents {
   components: RenderedComponent[];
+  /** Plain-words notes meant for the user (for example why a draft has no lock). Nothing internal. */
   notes: string[];
+  /** Internal "hid / skipped" lines for the server dev log only. Never render or send these. */
+  trace: string[];
   /** Facts the insight cards added on top of the tool facts (needed to check the written text too). */
   extraFacts: SourceFact[];
 }
@@ -224,6 +239,7 @@ export interface BuiltComponents {
 /** Specs (what the model asked to show) -> rendered components. Code builds every figure; used by composeAnswer and the chat `show` tool. */
 export function buildComponents(steps: ToolStep[], rawSpecs: ComponentSpec[]): BuiltComponents {
   const notes: string[] = [];
+  const trace: string[] = [];
   const specs = rawSpecs.slice(0, MAX_COMPONENTS).map((s) => ({ ...s, text: s.text?.slice(0, MAX_TEXT) }));
   const insightSpecs = specs.filter((s) => s.component === "insightCard");
   const extraFacts: SourceFact[] = [];
@@ -241,7 +257,7 @@ export function buildComponents(steps: ToolStep[], rawSpecs: ComponentSpec[]): B
   for (const spec of insightSpecs) {
     const built = builds.get(spec);
     if (!built || typeof built === "string") {
-      notes.push(`Hid a card: ${built ?? "no source"}.`);
+      trace.push(`Hid a card: ${built ?? "no source"}.`);
       continue;
     }
     results.set(spec, ai.buildInsight({ draft: built.draft, table, wordedText: spec.text ?? "" }));
@@ -249,14 +265,14 @@ export function buildComponents(steps: ToolStep[], rawSpecs: ComponentSpec[]): B
   const page = ai.applyPageLimits([...results.values()]);
   const shown = new Set(page.shown);
   for (const h of page.hidden) {
-    notes.push(h.reason === "page lead limit" ? "Showing at most 2 Leads per answer." : "Hid a card: its numbers could not be checked against your data.");
+    trace.push(h.reason === "page lead limit" ? "Showing at most 2 Leads per answer." : "Hid a card: its numbers could not be checked against your data.");
   }
 
   const components: RenderedComponent[] = [];
   for (const spec of specs) {
     const name = spec.component;
     if (!(COMPONENT_NAMES as readonly string[]).includes(name)) {
-      notes.push(`Skipped an unknown component (${name.slice(0, 30)}).`);
+      trace.push(`Skipped an unknown component (${name.slice(0, 30)}).`);
       continue;
     }
     if (name === "insightCard") {
@@ -266,11 +282,11 @@ export function buildComponents(steps: ToolStep[], rawSpecs: ComponentSpec[]): B
     }
     const step = steps.find((s) => s.ok && s.id === spec.source);
     if (!step) {
-      notes.push(`Skipped ${name}: it pointed at a tool call that did not happen.`);
+      trace.push(`Skipped ${name}: it pointed at a tool call that did not happen.`);
       continue;
     }
     const rendered = renderOne(name, spec, step);
-    if (typeof rendered === "string") notes.push(rendered);
+    if (typeof rendered === "string") trace.push(rendered);
     else components.push(rendered);
   }
 
@@ -278,7 +294,7 @@ export function buildComponents(steps: ToolStep[], rawSpecs: ComponentSpec[]): B
   for (const s of steps) {
     if (s.ok && s.tool === "draft_deck" && (s.result as DraftToolResult).lockNote) notes.push((s.result as DraftToolResult).lockNote as string);
   }
-  return { components, notes: [...new Set(notes)], extraFacts };
+  return { components, notes: [...new Set(notes)], trace: [...new Set(trace)], extraFacts };
 }
 
 /** Every fact the written text may cite: tool facts plus the facts insight cards added. */
@@ -286,18 +302,21 @@ export function answerFactTable(steps: ToolStep[], extraFacts: SourceFact[]) {
   return buildFactTable(uniqueFacts(steps, extraFacts));
 }
 
-export function composeAnswer(loop: ToolLoopResult, provider: ProviderInfo): AskAnswer {
+export function composeAnswer(loop: ToolLoopResult, provider: ProviderInfo, log: TraceLog = devTrace): AskAnswer {
   const steps = loop.steps;
   const chatSteps: ChatStep[] = steps
     .filter((s) => s.ok)
     .map((s) => ({ id: s.id, tool: s.tool, summary: s.summary, call: s.call, ok: true }));
   const base = { steps: chatSteps, provider: provider.name, model: loop.model };
 
-  if (!loop.final) return { ...base, text: NO_ANSWER_TEXT, components: [], notes: loop.error ? [loop.error] : [] };
+  if (!loop.final) {
+    if (loop.error) log(`no final answer: ${loop.error}`);
+    return { ...base, text: NO_ANSWER_TEXT, components: [], notes: [] };
+  }
 
   const built = buildComponents(steps, parseSpecs(loop.final));
+  for (const line of built.trace) log(line);
   const table = answerFactTable(steps, built.extraFacts);
-  const notes: string[] = [];
 
   // The model's own words.
   const rawText = typeof loop.final.text === "string" ? loop.final.text.slice(0, MAX_TEXT) : "";
@@ -306,12 +325,13 @@ export function composeAnswer(loop: ToolLoopResult, provider: ProviderInfo): Ask
     const checked = checkAndFill(rawText, table);
     if (checked.ok) text = checked.text;
     else {
-      text = FALLBACK_TEXT;
-      notes.push("Hid the written answer: a number in it could not be matched to your data.");
+      log("hid the written answer: a number in it could not be matched to your data");
+      // Keep the sentences that pass (same rule as the chat guard). "Showing only the data" is only true when data is shown.
+      text = salvageSentences(rawText, table) ?? (built.components.length > 0 ? FALLBACK_TEXT : NO_DATA_TEXT);
     }
   }
 
-  return { ...base, text, components: built.components, notes: [...new Set([...notes, ...built.notes])] };
+  return { ...base, text, components: built.components, notes: built.notes };
 }
 
 function renderOne(name: string, spec: ComponentSpec, step: ToolStep): RenderedComponent | string {

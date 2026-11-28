@@ -3,9 +3,10 @@
 import { Icon } from "@/shared/ui/icon";
 import { INDUSTRY_ICONS } from "@/shared/ui/industry-icons";
 import * as React from "react";
-import { Check, Clock, Shuffle } from "lucide-react";
+import Link from "next/link";
+import { Check, Clock, LogIn, Shuffle, UserRound } from "lucide-react";
 import { WalletPill } from "./wallet-pill";
-import { Button } from "@/shared/ui/button";
+import { Button, buttonVariants } from "@/shared/ui/button";
 import { PageHeader } from "@/shared/shell/page-header";
 import { MIN_READ_MS, PAID_RATE_RS } from "@/features/swipe/validity";
 import { INDUSTRIES, PRIMARY_INDUSTRY_COUNT, isIndustry, type Industry } from "@/shared/lib/lists";
@@ -48,6 +49,7 @@ export function SwipeHome({
   error,
   wallet = null,
   signedIn = false,
+  authSettled = true,
 }: {
   onStart: (interests: Industry[]) => void;
   starting: boolean;
@@ -56,6 +58,8 @@ export function SwipeHome({
   wallet?: WalletView | null;
   /** Wallet pill and stat tiles show only for a signed-in swiper. */
   signedIn?: boolean;
+  /** Firebase has finished checking the saved sign-in; the guest entry waits for it so it never flashes for a signed-in swiper. */
+  authSettled?: boolean;
 }) {
   const balanceRs = wallet ? wallet.balanceRs : null;
   // null until the swiper picks (now or on an earlier visit). Swipers start with nothing selected, which the feed
@@ -109,6 +113,25 @@ export function SwipeHome({
         description={`Read an idea, answer one question. Earn ${formatRs(PAID_RATE_RS)} on every paid card.`}
         actions={signedIn ? <WalletPill balanceRs={balanceRs} className="md:hidden" /> : null}
       />
+
+      {!signedIn && authSettled ? (
+        <section aria-labelledby="guest-entry" className="rounded-xl border border-border bg-card p-5">
+          <h2 id="guest-entry" className="text-sm font-semibold">
+            Sign in so your swipes count and pay
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Just looking? Swipe as a guest, no sign-up. Guest swipes are not counted or paid, and claiming a reward asks you to sign in.
+          </p>
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+            <Link href="/login?next=/swipe" className={cn(buttonVariants({ size: "lg" }), "justify-center gap-2")}>
+              <LogIn aria-hidden /> Sign in
+            </Link>
+            <Button variant="outline" size="lg" onClick={() => onStart(selected)} disabled={starting}>
+              <UserRound aria-hidden /> Try as guest
+            </Button>
+          </div>
+        </section>
+      ) : null}
 
       <section aria-labelledby="start-swiping" className="rounded-xl border border-border bg-card p-5">
         <h2 id="start-swiping" className="text-sm font-semibold">

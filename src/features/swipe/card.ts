@@ -87,6 +87,8 @@ export interface ComposeContext {
   paid: boolean;
   paidRs: number;
   counting: boolean;
+  /** The swiper owns or co-founds this deck's product. */
+  ownTest?: boolean;
 }
 
 export function composeCard(deck: SwipeDeck, card: SwipeCardRow, ctx: ComposeContext): CardView {
@@ -113,6 +115,8 @@ export function composeCard(deck: SwipeDeck, card: SwipeCardRow, ctx: ComposeCon
     paid: ctx.paid,
     paidRs: ctx.paidRs,
     counting: ctx.counting,
+    ownTest: ctx.ownTest === true ? true : undefined,
+    example: deck.example === true ? true : undefined,
     product: {
       name: deck.product.name,
       icon: deck.product.icon,

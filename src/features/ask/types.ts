@@ -107,7 +107,7 @@ export interface AskAnswer {
   text: string;
   steps: ChatStep[];
   components: RenderedComponent[];
-  /** Things code hid or fixed, in plain words. Shown small under the answer. */
+  /** Plain-words notes meant for the user. Internal trace lines (hid / skipped) never go here: they go to the server dev log. */
   notes: string[];
   provider: string;
   model: string;

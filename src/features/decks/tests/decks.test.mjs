@@ -180,7 +180,7 @@ test("locked rows list what stays the same", () => {
 test("status labels, including Ready to ship", () => {
   assert.equal(deckStatusView({ status: "draft" }).label, "Draft");
   assert.equal(deckStatusView({ status: "live" }).label, "Live");
-  assert.equal(deckStatusView({ status: "live", chance: 0.88 }).label, "Leading · 88% sure");
+  assert.equal(deckStatusView({ status: "live", chance: 0.88 }).label, "Leading · 88% chance");
   assert.equal(deckStatusView({ status: "decided" }).label, "Ready to ship");
   assert.equal(deckStatusView({ status: "decided", shippedAt: new Date() }).label, "Won");
   assert.equal(deckStatusView({ status: "shipped" }).label, "Won");

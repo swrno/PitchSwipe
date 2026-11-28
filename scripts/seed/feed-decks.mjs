@@ -7,6 +7,8 @@
 //                                     5 extra products x 4 decks = 20 decks in that existing account (never created)
 //   ... --owner-email you@example.com --products 5 --recreate --yes
 //                                     deletes that account's decks of those products and republishes them (new Flagsmith experiments)
+//   npm run seed:feed -- --examples 10          dry run: 10 clearly labelled example tests ("Example: ..." products, 8 to 10 allowed)
+//   npm run seed:feed -- --examples 10 --yes    writes them (add --owner-email you@example.com to put them in your own account)
 //   npm run seed:feed -- --ideas 3 --variables headline,price --yes
 //                                     a small set: the first 3 ideas, headline and price tests only (6 decks)
 //
@@ -23,7 +25,8 @@
 // what is missing. To take the decks out of the feed later, set listedInFeed false on decks whose ownerId is one of
 // the founder accounts (users with a firebaseUid starting "founder-pitchswipe-" and an .invalid email).
 import { register } from "node:module";
-import { FOUNDERS, OWNER_IDEAS, deckInput, feedPlan, productInput } from "./feed-ideas.mjs";
+import { FOUNDERS, IDEAS, OWNER_IDEAS, deckInput, feedPlan, productInput } from "./feed-ideas.mjs";
+import { examplesPlan } from "./example-plan.mjs";
 
 // src/models imports `models` by name from mongoose, which Node's ESM interop does not expose; the shim fixes that.
 register("./mongoose-hooks.mjs", import.meta.url);
@@ -38,6 +41,7 @@ const variablesArg = argValue("--variables");
 const ownerEmail = argValue("--owner-email");
 const productsArg = argValue("--products");
 const recreate = process.argv.includes("--recreate");
+const examplesArg = argValue("--examples");
 if (recreate && !ownerEmail) {
   console.error("seed:feed: --recreate only goes with --owner-email.");
   process.exit(1);
@@ -60,6 +64,10 @@ const { validateProduct } = await import("../../src/features/decks/product.ts");
 // 1. Validate everything first, in publish mode, so a bad entry never leaves a half-written feed.
 let plan;
 try {
+  if (examplesArg !== undefined) {
+    // Example tests: "Example: <product>" on the first N ideas, in the founders' accounts (or the chosen owner's).
+    plan = examplesPlan(Number(examplesArg), ownerEmail ? { pool: [...OWNER_IDEAS, ...IDEAS].map((i) => ({ ...i, owner: OWNER_SELF })) } : {});
+  } else
   plan = feedPlan({
     ...(ownerEmail ? { pool: OWNER_IDEAS.map((i) => ({ ...i, owner: OWNER_SELF })) } : {}),
     ...(ideasArg !== undefined || productsArg !== undefined ? { ideas: Number(productsArg ?? ideasArg) } : {}),
@@ -94,6 +102,8 @@ if (process.env.PITCHSWIPE_DEMO === "1") fail("PITCHSWIPE_DEMO=1 would write to 
 
 const { connectDb } = await import("../../src/shared/lib/db.ts");
 const { User, Deck, Card, Response, Claim, Product } = await import("../../src/models/index.ts");
+// `example` on the deck model marks a seeded demo test. Older schemas without it: the flag is skipped, nothing breaks.
+const hasExampleField = Boolean(Deck.schema.path("example"));
 const service = await import("../../src/features/decks/server/service.ts");
 const mongoose = (await import("mongoose")).default;
 
@@ -184,9 +194,12 @@ try {
     const res = await service.createDeck(ownerId, { ...deckInput(idea, variable, productId), publish: true });
     if (!res.ok) throw new Error(`${idea.name} / ${variable}: ${res.error} ${(res.errors ?? []).map((e) => e.message).join(" ")}`);
     if (!res.value.experimentId) noFlag++;
+    // Every deck this script makes is a seeded demo test: mark it, so the app can label it (the field is optional).
+    if (hasExampleField) await Deck.updateOne({ _id: res.value._id }, { $set: { example: true } });
     created++;
     console.log(`seed:feed: ${idea.name} / ${variable}: ${res.value.status}${res.value.experimentId ? `, experiment ${res.value.experimentId}` : ""}`);
   }
+  if (!hasExampleField) console.log("seed:feed: note: the deck model has no `example` field yet, so the decks were not marked as examples.");
   console.log(`seed:feed: done. ${created} published, ${skipped} already there${noFlag ? `, ${noFlag} without a Flagsmith experiment` : ""}.`);
 } catch (error) {
   console.error(`seed:feed: failed: ${redact(error?.message ?? error)}`);

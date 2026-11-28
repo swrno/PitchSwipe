@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { SwipeExperience } from "@/features/swipe/ui/swipe-experience";
 import { composeCard } from "@/features/swipe/card";
 import { ServiceUnavailableError } from "@/features/swipe/errors";
@@ -9,7 +10,8 @@ import { getSwipeStore } from "@/features/swipe/server/store";
 type Params = Promise<{ slug: string }>;
 
 /** null when the deck is missing; "unavailable" when the backend is not configured (production without MONGODB_URI). */
-async function loadDeck(slug: string) {
+// cache(): generateMetadata and the page share one load per request instead of reading the deck twice.
+const loadDeck = cache(async (slug: string) => {
   try {
     const store = await getSwipeStore();
     return await store.getDeckBySlug(slug);
@@ -17,7 +19,7 @@ async function loadDeck(slug: string) {
     if (error instanceof ServiceUnavailableError) return "unavailable" as const;
     throw error;
   }
-}
+});
 
 /** The text a link preview shows: the control card, so every visitor's unfurl is the same. */
 async function previewFor(slug: string) {

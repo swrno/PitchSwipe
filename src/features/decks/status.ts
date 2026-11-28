@@ -21,7 +21,7 @@ export function chancePercent(chance: number): number {
 
 /**
  * - draft: "Draft"
- * - live: "Leading · 88% sure" once Flagsmith reports a chance, else "Live"
+ * - live: "Leading · 88% chance" once Flagsmith reports a chance above 0, else "Live" (a 0 means no inference yet)
  * - decided (95% reached) and not yet shipped: "Ready to ship"
  * - decided and shipped, or shipped: "Won"
  * - closed: "Archived"
@@ -31,8 +31,8 @@ export function deckStatusView(deck: DeckStatusInput): DeckStatusView {
     case "draft":
       return { label: "Draft", tone: "draft" };
     case "live":
-      return deck.chance !== undefined
-        ? { label: `Leading · ${chancePercent(deck.chance)}% sure`, tone: "leading" }
+      return deck.chance !== undefined && deck.chance > 0
+        ? { label: `Leading · ${chancePercent(deck.chance)}% chance`, tone: "leading" }
         : { label: "Live", tone: "live" };
     case "decided":
       return deck.shippedAt ? { label: "Won", tone: "won" } : { label: "Ready to ship", tone: "ready" };

@@ -80,6 +80,7 @@ async function hydrate(rows: Row[]): Promise<SwipeDeck[]> {
     return {
       id: String(row._id),
       slug: String(row.slug),
+      productId: row.productId ? String(row.productId) : undefined,
       flagName: String(row.flagName),
       experimentId: row.experimentId ? String(row.experimentId) : undefined,
       variable: row.variable as TestVariable,
@@ -98,6 +99,7 @@ async function hydrate(rows: Row[]): Promise<SwipeDeck[]> {
       },
       product: toProduct(snapshot as Row | undefined, productRow, owner ? String(owner.name) : undefined),
       starter: owner?.firebaseUid === STARTER_OWNER_UID,
+      example: row.example === true,
     };
   });
 }
@@ -156,6 +158,7 @@ export function createMongoSwipeStore(): SwipeStore {
               region: record.region,
               valid: record.valid,
               counted: record.counted,
+              uncountedReason: record.uncountedReason,
               createdAt: record.createdAt,
             },
           },

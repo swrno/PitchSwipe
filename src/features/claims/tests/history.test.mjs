@@ -54,4 +54,36 @@ describe("history", () => {
     const labels = groupByDay(page.items, now).map((g) => g.label);
     assert.equal(labels[0], "Yesterday");
   });
+
+  it("a price test row shows the price on that card, not the headline", () => {
+    const priceDeck = {
+      ...deck,
+      id: "price-deck",
+      variable: "price",
+      shared: { headline: "Take your mental wellness seriously", reward: "Get 3 months free" },
+      cards: [
+        { id: "p-a", variantKey: "A", value: "Rs 200" },
+        { id: "p-b", variantKey: "B", value: "Rs 299 / mo" },
+      ],
+    };
+    const decks = new Map([[priceDeck.id, priceDeck]]);
+    const rows = [row(1, { deckId: priceDeck.id, cardId: "p-a" }), row(2, { deckId: priceDeck.id, cardId: "p-b" })];
+    const [a, b] = buildHistoryPage(rows, decks, new Map(), new Set(), 50).items;
+    assert.equal(a.variable, "Price");
+    assert.equal(a.shown, "Rs 200");
+    assert.equal(b.shown, "Rs 299 / mo");
+    assert.equal(a.headline, "Take your mental wellness seriously");
+    const headlineRow = buildHistoryPage([row(1)], new Map([[deck.id, deck]]), new Map(), new Set(), 50).items[0];
+    assert.equal(headlineRow.shown, headlineRow.headline);
+  });
+
+  it("the Said yes summary counts positive answers, the same rows the list shows as Yes", () => {
+    const rows = [row(1), row(2), row(3), row(4), row(5)]; // odd = positive (3 yes), even = negative (2 no)
+    const page = buildHistoryPage(rows, new Map([[deck.id, deck]]), new Map(), new Set(), 50);
+    const summary = summarize(page.items);
+    assert.equal(summary.total, 5);
+    assert.equal(summary.yes, 3);
+    assert.equal(summary.yes, filterItems(page.items, "yes").length);
+    assert.equal(filterItems(page.items, "no").length, summary.total - summary.yes);
+  });
 });

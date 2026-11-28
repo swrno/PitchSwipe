@@ -5,11 +5,13 @@
  * Flagsmith's 95% chance, >= 50 identities per card and no SRM warning. "Leading" is a
  * display label for a card well ahead that has not reached a Result; it never ships anything.
  */
+import { armStats } from "@/features/demand-curve/compute";
 import { LIMITS } from "@/shared/lib/limits";
 import type { FlagsmithExperimentResults } from "@/types";
 
 import type { Tally } from "./aggregate";
 import { decideDeck } from "./decision";
+import { VERDICT_LABELS, notEnoughText } from "./labels";
 import { joinRate } from "./rules";
 import type { ClaimantView, LeaderFilter, LeaderRow, VerdictView, WaitlistView } from "./types";
 
@@ -41,7 +43,10 @@ export function buildLeaderboard(
     };
   });
   rows.sort((a, b) => b.rate - a.rate || b.t.swipers - a.t.swipers || a.card.key.localeCompare(b.card.key));
-  return rows.map(({ card, t, suppressed }, i) => ({
+  return rows.map(({ card, t, suppressed }, i) => {
+    // 90% likely range from the same Beta posterior the price test uses; widened to contain the observed rate.
+    const range = suppressed ? null : armStats({ key: card.key, price: 0, ...t });
+    return {
     rank: i + 1,
     key: card.key,
     label: card.label,
@@ -50,15 +55,18 @@ export function buildLeaderboard(
     saidYes: suppressed ? null : t.saidYes,
     joined: suppressed ? null : t.joined,
     claimRate: suppressed ? null : joinRate(t.joined, t.swipers),
+    claimLow: range ? Math.min(range.joinRateLow, joinRate(t.joined, t.swipers)) : null,
+    claimHigh: range ? Math.max(range.joinRateHigh, joinRate(t.joined, t.swipers)) : null,
     chanceBest: filter === "everyone" ? (chances[card.key] ?? null) : null,
     suppressed,
-  }));
+    };
+  });
 }
 
 const noVerdict = (): VerdictView => ({
   kind: "none",
-  headline: "No results yet.",
-  pill: "Collecting data",
+  headline: `${VERDICT_LABELS.none}.`,
+  pill: VERDICT_LABELS.none,
   leaderKey: null,
   leaderLabel: null,
   chance: null,
@@ -67,6 +75,10 @@ const noVerdict = (): VerdictView => ({
 /**
  * @param controlKey variant key of the control card (the first card).
  * @param results what Flagsmith reported, or null when it could not be read.
+ *
+ * A chance is only ever reported when Flagsmith computed one: with fewer than 50 identities on a card, or with
+ * no inference yet (every challenger at 0), the verdict is "collecting" and carries no chance at all, so the
+ * page never shows "0% sure".
  */
 export function buildVerdict(
   cards: readonly CardMeta[],
@@ -80,26 +92,32 @@ export function buildVerdict(
     .filter((c) => c.variantKey !== controlKey)
     .sort((a, b) => b.chanceToBeatControl - a.chanceToBeatControl);
   const top = challengers[0];
+  const perCardMin = Math.min(...results.cards.map((c) => c.identities));
+  const collecting = (): VerdictView => ({
+    ...noVerdict(),
+    kind: "collecting",
+    headline: `${notEnoughText(perCardMin)}.`,
+  });
 
   if (decision.status === "decided") {
     const w = decision.winner;
     return {
       kind: "decided",
       headline: `${label(w.variantKey)} wins.`,
-      pill: "Winner found",
+      pill: VERDICT_LABELS.decided,
       leaderKey: w.variantKey,
       leaderLabel: label(w.variantKey),
       chance: w.chanceToBeatControl,
     };
   }
-  if (decision.status === "collecting") {
-    return { ...noVerdict(), kind: "collecting", headline: "Collecting data." };
-  }
-  if (top && top.chanceToBeatControl >= LEADING_FLOOR) {
+  if (decision.status === "collecting") return collecting();
+  // Enough swipers but Flagsmith has no inference yet (null reads as 0): not a 0% chance, just no number yet.
+  if (!top || top.chanceToBeatControl <= 0) return collecting();
+  if (top.chanceToBeatControl >= LEADING_FLOOR) {
     return {
       kind: "leading",
       headline: `${label(top.variantKey)} is in the lead.`,
-      pill: "Leading, not decided yet",
+      pill: VERDICT_LABELS.leading,
       leaderKey: top.variantKey,
       leaderLabel: label(top.variantKey),
       chance: top.chanceToBeatControl,
@@ -107,11 +125,11 @@ export function buildVerdict(
   }
   return {
     kind: "too_close",
-    headline: "Too close to call.",
-    pill: "Too close to call",
-    leaderKey: top?.variantKey ?? null,
-    leaderLabel: top ? label(top.variantKey) : null,
-    chance: top?.chanceToBeatControl ?? null,
+    headline: `${VERDICT_LABELS.too_close}.`,
+    pill: VERDICT_LABELS.too_close,
+    leaderKey: top.variantKey,
+    leaderLabel: label(top.variantKey),
+    chance: top.chanceToBeatControl,
   };
 }
 

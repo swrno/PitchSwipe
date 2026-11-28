@@ -1,5 +1,7 @@
 import { DeckWizard } from "@/features/decks/ui/deck-wizard";
 
+export const metadata = { title: "New test" };
+
 export const dynamic = "force-dynamic";
 
 /**

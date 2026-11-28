@@ -90,6 +90,8 @@ const deckSchema = new Schema<Shape>({
   shippedBy: { type: ObjectId, ref: "User" },
   winnerCardId: { type: ObjectId, ref: "Card" },
   listedInFeed: { type: Boolean, default: false },
+  // A sample deck (set by the seed script): the swipe card shows an "Example" badge.
+  example: { type: Boolean, default: false },
   boost: {
     perSwipe: { type: Number, default: 0 },
     budget: { type: Number, default: 0 },
@@ -116,6 +118,8 @@ const responseSchema = new Schema<Shape>({
   region: { type: String, enum: strings(STATES) },
   valid: { type: Boolean, default: false },
   counted: { type: Boolean, default: false },
+  // Why a swipe is not counted when the reason is not its validity or the swiper: "owner" or "cofounder" (their own test).
+  uncountedReason: { type: String, enum: ["owner", "cofounder"] },
   // Flagsmith accepted this swiper's $flag_exposure; reward_claim is only sent for exposed responses.
   exposedToFlagsmith: { type: Boolean },
   comment: { type: String, maxlength: 500 },

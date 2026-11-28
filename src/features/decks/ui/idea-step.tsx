@@ -4,10 +4,10 @@ import * as React from "react";
 import { Loader2, Sparkles } from "lucide-react";
 import { Card } from "@/shared/ui/card";
 import { Button } from "@/shared/ui/button";
-import { IDEA_MAX, IDEA_MIN, looksLikeNewProduct, type IdeaDraft } from "@/features/decks/idea";
+import { IDEA_MAX, IDEA_MIN, looksLikeNewProduct, placeholderName, type IdeaDraft } from "@/features/decks/idea";
 import { api, ApiError } from "./api";
 import { PageHeader } from "@/shared/shell/page-header";
-import { ErrorText, StepProgress, TextArea } from "./primitives";
+import { ErrorText, StepProgress, TextArea, TextInput } from "./primitives";
 
 export interface IdeaResult {
   draft: IdeaDraft;
@@ -79,7 +79,11 @@ export function IdeaStep({ onDrafted, onSkip }: { onDrafted: (r: IdeaResult) => 
   );
 }
 
-/** After drafting, when a product is already selected: add the test to it, or create a new product from the draft. */
+/**
+ * After drafting: add the test to the selected product, or create a new product from the draft. The product name is
+ * always the founder's to confirm: it is prefilled from the draft (their own name, or the AI's working name) and
+ * must be filled in before a product is created. With no existing product, creating is the only option.
+ */
 export function ProductChoice({
   draft,
   current,
@@ -89,33 +93,74 @@ export function ProductChoice({
   onCreate,
 }: {
   draft: IdeaDraft;
-  current: { name: string; industry: string };
+  current?: { name: string; industry: string };
   busy: boolean;
   error?: string;
   onUseCurrent: () => void;
-  onCreate: () => void;
+  onCreate: (name: string) => void;
 }) {
-  const newName = draft.name || "New product";
-  const [choice, setChoice] = React.useState<"current" | "new">(looksLikeNewProduct(draft, current) ? "new" : "current");
+  const [choice, setChoice] = React.useState<"current" | "new">(!current || looksLikeNewProduct(draft, current) ? "new" : "current");
+  const [name, setName] = React.useState(draft.name);
+  const [touched, setTouched] = React.useState(false);
+  const cleanName = name.trim();
+  const nameError = touched && (cleanName === "" || placeholderName(cleanName)) ? "Give your product a name." : undefined;
   const options = [
-    { id: "current" as const, label: `Add this test to ${current.name}` },
-    { id: "new" as const, label: `Create a new product: ${newName}` },
+    ...(current ? [{ id: "current" as const, label: `Add this test to ${current.name}` }] : []),
+    { id: "new" as const, label: "Create a new product from this idea" },
   ];
+  const creating = choice === "new";
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <PageHeader icon="newTest" title="Which product is this for?" description="Your draft looks like it may be a different product from the one selected." className="mb-0" />
+      <PageHeader
+        icon="newTest"
+        title={current ? "Which product is this for?" : "Name your product"}
+        description={current ? "Your draft looks like it may be a different product from the one selected." : "A test lives inside a product. Confirm the name for this one."}
+        className="mb-0"
+      />
       <Card className="space-y-4 p-5">
-        <fieldset className="space-y-3" disabled={busy}>
-          <legend className="sr-only">Product for this test</legend>
-          {options.map((o) => (
-            <label key={o.id} className="flex cursor-pointer items-center gap-3 rounded-xl border border-border p-4 font-semibold has-[:checked]:border-primary">
-              <input type="radio" name="idea-product" checked={choice === o.id} onChange={() => setChoice(o.id)} className="size-4" />
-              {o.label}
+        {options.length > 1 ? (
+          <fieldset className="space-y-3" disabled={busy}>
+            <legend className="sr-only">Product for this test</legend>
+            {options.map((o) => (
+              <label key={o.id} className="flex cursor-pointer items-center gap-3 rounded-xl border border-border p-4 font-semibold has-[:checked]:border-primary">
+                <input type="radio" name="idea-product" checked={choice === o.id} onChange={() => setChoice(o.id)} className="size-4" />
+                {o.label}
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
+        {creating ? (
+          <div>
+            <label htmlFor="idea-product-name" className="mb-1 block text-sm font-semibold">
+              Product name
             </label>
-          ))}
-        </fieldset>
+            <TextInput
+              id="idea-product-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={() => setTouched(true)}
+              maxLength={60}
+              disabled={busy}
+              aria-invalid={nameError ? true : undefined}
+              placeholder="What do you call it?"
+            />
+            <p className="mt-1 text-sm text-muted-foreground">
+              {draft.name ? "Suggested from your words. Change it if it is not right." : "Your words did not include a name, so add one."}
+            </p>
+            <ErrorText message={nameError} />
+          </div>
+        ) : null}
         <ErrorText message={error} />
-        <Button size="lg" disabled={busy} onClick={choice === "new" ? onCreate : onUseCurrent}>
+        <Button
+          size="lg"
+          disabled={busy}
+          onClick={() => {
+            if (!creating) return onUseCurrent();
+            setTouched(true);
+            if (cleanName === "" || placeholderName(cleanName)) return;
+            onCreate(cleanName);
+          }}
+        >
           {busy ? <Loader2 className="animate-spin" /> : null} Continue
         </Button>
       </Card>

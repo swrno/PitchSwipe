@@ -413,7 +413,7 @@ function DetailsCard({ profile, onSaved }: { profile: ProfileView; onSaved: (p: 
         <h2 id="details-title" className="text-xl">
           <IconLabel icon={User}>Your details</IconLabel>
         </h2>
-        <p className="text-sm text-muted-foreground">Used to pick ideas for you and to group answers for founders. Founders never see your name or email.</p>
+        <p className="text-sm text-muted-foreground">Used to pick ideas for you and to group answers for founders. Founders never see your name or email, unless you claim a reward.</p>
       </div>
       <ProfileFieldsEditor idPrefix="details" value={fields} onChange={(f) => { setFields(f); setMessage(null); }} disabled={saving} />
       <div className="flex flex-wrap items-center gap-3">

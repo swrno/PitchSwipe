@@ -1,6 +1,6 @@
 import { getLlmProvider, runToolLoop, type LlmProvider } from "@/shared/lib/ai";
 
-import { composeAnswer } from "../compose";
+import { composeAnswer, type TraceLog } from "../compose";
 import { askMockResponder } from "../mock-planner";
 import { ASK_TASK, MAX_HISTORY, MAX_QUESTION, askInput, askSystemPrompt } from "../prompt";
 import { ASK_TOOLS } from "./tools";
@@ -30,6 +30,8 @@ export async function runAsk(options: {
   ctx: AskToolCtx;
   question: string;
   history?: HistoryTurn[];
+  /** Where internal "hid / skipped" lines go. Defaults to the dev log; tests pass a collector. */
+  log?: TraceLog;
 }): Promise<AskAnswer> {
   const question = options.question.trim().slice(0, MAX_QUESTION);
   const loop = await runToolLoop({
@@ -40,5 +42,5 @@ export async function runAsk(options: {
     tools: ASK_TOOLS,
     ctx: options.ctx,
   });
-  return composeAnswer(loop, { name: options.provider.name, model: options.provider.model });
+  return composeAnswer(loop, { name: options.provider.name, model: options.provider.model }, options.log);
 }

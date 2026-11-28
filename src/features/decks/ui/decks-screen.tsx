@@ -3,6 +3,7 @@
 import { IconTile } from "@/shared/ui/icon";
 import * as React from "react";
 import Link from "next/link";
+import { plural } from "@/shared/lib/plural";
 import { Flag, Plus, RotateCcw, Settings, Wallet } from "lucide-react";
 import { ReadyToShipAlert } from "@/features/assistant/ui";
 import { buttonVariants } from "@/shared/ui/button";
@@ -46,7 +47,7 @@ export function DecksScreen() {
         title="Products"
         description={
           overview
-            ? `${deckTotal} ${deckTotal === 1 ? "test" : "tests"} across ${products.length} ${products.length === 1 ? "product" : "products"}. Each tests one thing, with 2 or 3 versions.`
+            ? `${plural(deckTotal, "test")} across ${plural(products.length, "product")}. Each tests one thing, with 2 or 3 versions.`
             : "Each tests one thing, with 2 or 3 versions."
         }
         actions={
@@ -115,18 +116,18 @@ export function DecksScreen() {
             <Wallet className="size-4 text-accent" /> Test pack
           </p>
           <p className="mb-4 text-muted-foreground">
-            Rs 200 buys 10 tests.
+            Planned: 10 tests for Rs 200. Packs are not on sale yet.
           </p>
-          <Link href="/settings/plan" className={cn(buttonVariants({ variant: "outline" }), "w-full")}>
-            Buy 10 tests
-          </Link>
+          <button type="button" disabled className={cn(buttonVariants({ variant: "outline" }), "w-full")}>
+            Coming soon
+          </button>
         </Card>
         <Card className="p-5">
           <p className="mb-2 flex items-center gap-2 font-bold">
             <Flag className="size-4 text-accent" /> How winners are picked
           </p>
           <p className="text-muted-foreground">
-            A version wins at a 95% chance of beating the others on reward claims. Until then the deck says “too close to call”.
+            A version wins at a 95% chance of beating the others on reward claims. Until then it says “Not enough data yet” or “Too close to call”.
           </p>
         </Card>
       </div>
@@ -191,7 +192,7 @@ export function DeckRow({ deck, accent }: { deck: DeckListItem; accent: ProductL
             <span className="hidden md:inline"> test</span>
           </span>
           <span className="hidden text-sm text-muted-foreground md:block">
-            {deck.status === "draft" ? "Draft" : deck.versions > 0 ? `${deck.versions} versions` : ""}
+            {deck.status === "draft" ? "Draft" : deck.versions > 0 ? plural(deck.versions, "version") : ""}
           </span>
         </span>
         <span className="hidden w-24 text-center md:block">

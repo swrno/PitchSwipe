@@ -6,7 +6,7 @@ import { NOT_CONFIGURED_MESSAGE } from "@/shared/lib/config";
 import type { Role, State } from "@/shared/lib/lists";
 import type { Answer } from "@/types";
 import { ServiceUnavailableError } from "../errors";
-import type { SwipeDeck, SwipeSource } from "../types";
+import type { SwipeDeck, SwipeSource, UncountedReason } from "../types";
 
 /** Deck statuses that a personal link still serves (a decided or shipped deck shows its winner). */
 export const LINK_STATUSES = ["live", "decided", "shipped"] as const;
@@ -25,6 +25,8 @@ export interface ResponseRecord {
   region?: State;
   valid: boolean;
   counted: boolean;
+  /** "owner" / "cofounder" when the swiper is on this test's team (stored with counted=false). */
+  uncountedReason?: UncountedReason;
   createdAt: Date;
   /** Set after save, once Flagsmith accepted this swiper's $flag_exposure (markExposed). Gates reward_claim. */
   exposedToFlagsmith?: boolean;

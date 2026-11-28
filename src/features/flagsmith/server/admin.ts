@@ -22,6 +22,7 @@ import {
   FlagsmithUnexpectedResponse,
   FlagsmithVersioningError,
 } from "../errors";
+import { defaultHypothesis } from "../hypothesis";
 import type { HttpClient } from "./http";
 import {
   CONTROL_VARIANT_KEY,
@@ -353,7 +354,7 @@ export class FlagsmithAdmin {
         feature: featureId,
         name: `${flagName} experiment`,
         hypothesis:
-          input.hypothesis ?? `One of the ${input.variantKeys.length} cards earns more ${METRIC_REWARD_CLAIM} than control.`,
+          input.hypothesis ?? defaultHypothesis(input.variantKeys),
         metrics: [
           { metric: pk(rewardId), expected_direction: "increase" },
           { metric: pk(positiveId), expected_direction: "increase" },

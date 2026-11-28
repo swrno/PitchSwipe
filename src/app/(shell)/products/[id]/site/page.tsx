@@ -1,5 +1,7 @@
 import { ConnectWebsite } from "@/features/sites/ui";
 
+export const metadata = { title: "Website" };
+
 export const dynamic = "force-dynamic";
 
 /**

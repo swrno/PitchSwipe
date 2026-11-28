@@ -32,6 +32,8 @@ export interface HistoryItem {
   product: string;
   variable: string;
   headline: string;
+  /** The value shown on that card for the field under test: the price for a price test ("Rs 200"), else the headline. */
+  shown: string;
   answer: "yes" | "no";
   paid: boolean;
   earnedRs: number;
@@ -46,6 +48,23 @@ export interface HistoryPage {
   nextCursor: string | null;
 }
 
+/** What the card showed for the field being tested, so "Price: Rs 200" and not the headline of a price test. */
+export function shownValue(deck: SwipeDeck, card: SwipeDeck["cards"][number]): string {
+  const view = composeCard(deck, card, { source: "feed", paid: false, paidRs: 0, counting: false });
+  switch (deck.variable) {
+    case "price":
+      return view.price ? [view.price.amount, view.price.unit].filter(Boolean).join(" ") : "";
+    case "description":
+      return view.description || view.headline;
+    case "reward":
+      return view.reward || view.headline;
+    case "language":
+      return view.language || view.headline;
+    default:
+      return view.headline;
+  }
+}
+
 export function toHistoryItem(
   answer: AnswerRecord,
   deck: SwipeDeck | null,
@@ -55,12 +74,14 @@ export function toHistoryItem(
   const card = deck?.cards.find((c) => c.id === answer.cardId);
   const headline =
     deck && card ? composeCard(deck, card, { source: "feed", paid: false, paidRs: 0, counting: false }).headline : "";
+  const shown = deck && card ? shownValue(deck, card) : "";
   const earnedRs = roundRs(entry?.amountRs ?? 0);
   return {
     id: answer.responseId,
     product: deck?.product.name ?? "Removed product",
     variable: deck ? (TEST_VARIABLE_LABELS[deck.variable as TestVariable] ?? "") : "",
     headline,
+    shown,
     answer: answer.answer === "positive" || answer.answer === "yes" ? "yes" : "no",
     // An unpaid card is the only thing the wallet note marks as unpaid; a credited paid answer earned money.
     paid: entry ? entry.note !== "unpaid" : false,

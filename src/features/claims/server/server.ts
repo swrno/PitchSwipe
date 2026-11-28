@@ -33,6 +33,7 @@ export async function claimsDeps(): Promise<ClaimsDeps> {
       );
     },
     paidSwiping: swipe.paidSwiping,
+    productAccess: swipe.productAccess,
     now: Date.now,
   };
 }

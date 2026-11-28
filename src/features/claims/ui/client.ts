@@ -179,6 +179,11 @@ export function founderFirstName(ownerName: string | undefined): string {
   return ownerName?.trim().split(/\s+/)[0] || "the founder";
 }
 
+/** Capital first letter, for a name that opens a sentence: "the founder" -> "The founder". */
+export function sentenceCase(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export async function fetchHistory(fetcher: Fetcher, swiperGuid: string, cursor?: string | null): Promise<HistoryPage> {
   const qs = new URLSearchParams({ swiperGuid });
   if (cursor) qs.set("cursor", cursor);

@@ -7,6 +7,7 @@
  */
 import { earningsFor, isPaidCard } from "@/features/swipe/validity";
 import type { SwipeStore } from "@/features/swipe/server/store";
+import { ownTestReason, type ProductAccessFn } from "@/features/swipe/server/own-test";
 import { CLAIM_TOKEN_MAX_AGE_MS, getSigningSecret, verifyServedToken } from "@/features/swipe/server/token";
 import type { SwipeDeck, SwipeSource } from "@/features/swipe/types";
 import { HISTORY_PAGE_SIZE, buildHistoryPage, type HistoryPage } from "@/features/claims/history";
@@ -30,6 +31,8 @@ export interface ClaimsDeps {
   /** Sends reward_claim to Flagsmith via the wrapper. Only ever called for valid AND counted swipes. */
   trackRewardClaim(input: { deck: SwipeDeck; swiperKey: string; source: SwipeSource }): Promise<void>;
   paidSwiping(): Promise<boolean>;
+  /** productAccess: the owner and co-founders of a test never claim on it (not counted, never sent to Flagsmith). */
+  productAccess?: ProductAccessFn;
   now(): number;
   /** HMAC secret for served-card tokens. Defaults to env SWIPE_SIGNING_SECRET. */
   secret?: string;
@@ -82,6 +85,10 @@ export async function claimReward(deps: ClaimsDeps, input: { responseId: string;
   }
   const deck = await deps.swipeStore.getDeckById(response.deckId);
   if (!deck) return { ok: false, status: 404, error: "Test not found." };
+  // Also covers an answer stored before this rule existed: a founder's own claim is neither stored nor sent on.
+  if ((await ownTestReason(deps.productAccess, deck, ctx.swiperKey)) !== null) {
+    return { ok: false, status: 400, error: "This is your own test. It is not counted, so there is no reward to claim." };
+  }
 
   const email = normalizeEmail(ctx.email);
   const saved = await deps.store.saveClaim({

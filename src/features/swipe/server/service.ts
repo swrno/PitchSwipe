@@ -9,6 +9,7 @@ import { cardForVariant, composeCard, exposureVariant, localCard, matchCard } fr
 import { feedWeight, isEligibleForFeed, pickNextDeck, type Rng } from "../ordering";
 import type { SwipeStore } from "./store";
 import { isTargetUser } from "../target";
+import { ownTestReason, type ProductAccessFn } from "./own-test";
 import type {
   NextCardResponse,
   SubmitInput,
@@ -62,6 +63,11 @@ export interface SwipeDeps {
   trackAnswerPositive(input: { deck: SwipeDeck; swiperKey: string; source: SwipeSource }): Promise<void>;
   /** Platform flag paid_swiping (kill switch for payouts). */
   paidSwiping(): Promise<boolean>;
+  /**
+   * Who may work on a product (decks/server/access.ts productAccess). The owner and active co-founders of the
+   * tested product are stored but never counted and never sent to Flagsmith. Omitted: nobody is on the team.
+   */
+  productAccess?: ProductAccessFn;
   now(): number;
   rng?: Rng;
   /** HMAC secret for served-card tokens. Defaults to env SWIPE_SIGNING_SECRET (see token.ts). */
@@ -93,6 +99,11 @@ export async function nextCard(deps: SwipeDeps, input: NextCardInput): Promise<N
   const feed = (await store.listFeedDecks()).filter(
     (d) => d.cards.length > 0 && isEligibleForFeed(d, swiper, input.interests),
   );
+  // A link opened again (nothing seen in this browser session) by someone who already answered it: say so, instead
+  // of "that is every idea". Within a session the browser sends the answered deck in `seen` and the feed carries on.
+  if (first && first.cards.length > 0 && !input.seen.includes(first.id) && (await store.hasResponded(first.id, swiper.key))) {
+    return { card: null, servedAt, reason: "answered" };
+  }
   const pool = first && first.cards.length > 0 ? [first, ...feed.filter((d) => d.id !== first.id)] : feed;
 
   const seenIds = new Set<string>(input.seen);
@@ -112,10 +123,12 @@ export async function nextCard(deps: SwipeDeps, input: NextCardInput): Promise<N
   if (!deck) return { card: null, servedAt, reason: "empty" };
 
   const source: SwipeSource = first && deck.id === first.id ? "link" : "feed";
+  // The test's own team is never enrolled in the experiment: no Flagsmith identity call for them either.
+  const ownTest = (await ownTestReason(deps.productAccess, deck, swiper.key)) !== null;
   let card: SwipeCardRow | undefined;
   if (deck.status !== "live") {
     card = pickCard(deck);
-  } else if (!deck.experimentId || (source === "feed" && !swiper.counting)) {
+  } else if (!deck.experimentId || ownTest || (source === "feed" && !swiper.counting)) {
     // Local split: the deck is not running on Flagsmith, or the swiper is not counted (never enrolled).
     // No Flagsmith identity call for either.
     card = localCard(deck.cards, deck.id, swiper.key);
@@ -130,9 +143,9 @@ export async function nextCard(deps: SwipeDeps, input: NextCardInput): Promise<N
   }
   if (!card) return { card: null, servedAt, reason: "empty" };
 
-  const paid = isPaidCard({ source, boost: deck.boost, paidSwipingFlag: await deps.paidSwiping() });
+  const paid = !ownTest && isPaidCard({ source, boost: deck.boost, paidSwipingFlag: await deps.paidSwiping() });
   return {
-    card: composeCard(deck, card, { source, paid, paidRs: PAID_RATE_RS, counting: swiper.counting }),
+    card: composeCard(deck, card, { source, paid, paidRs: PAID_RATE_RS, counting: swiper.counting && !ownTest, ownTest }),
     servedAt,
     token: signServedToken(secret, swiper.key, { deckId: deck.id, cardKey: card.id, servedAt, source }),
   };
@@ -176,12 +189,16 @@ export async function submitResponse(deps: SwipeDeps, input: SubmitInput, ctx: S
   const { ignored, valid } = evaluateSwipe(dwellMs);
   if (ignored) return { ok: false, ignored: true, reason: "too_fast" };
 
-  const counted = decideCounted({ valid, source, swiperCounting: swiper.counting, guest: swiper.guest });
-  const paid = isPaidCard({
-    source,
-    boost: deck.boost,
-    paidSwipingFlag: await deps.paidSwiping(),
-  });
+  // The owner and co-founders of the tested product answer for themselves: stored, never counted, never sent on.
+  const uncountedReason = (await ownTestReason(deps.productAccess, deck, swiper.key)) ?? undefined;
+  const counted = !uncountedReason && decideCounted({ valid, source, swiperCounting: swiper.counting, guest: swiper.guest });
+  const paid =
+    !uncountedReason &&
+    isPaidCard({
+      source,
+      boost: deck.boost,
+      paidSwipingFlag: await deps.paidSwiping(),
+    });
 
   const saved = await store.saveResponse({
     deckId: deck.id,
@@ -195,6 +212,7 @@ export async function submitResponse(deps: SwipeDeps, input: SubmitInput, ctx: S
     region: ctx.region,
     valid,
     counted,
+    uncountedReason,
     createdAt: new Date(now),
   });
   if (!saved.saved) return { ok: false, status: 409, error: "You already answered this test." };
@@ -234,6 +252,7 @@ export async function submitResponse(deps: SwipeDeps, input: SubmitInput, ctx: S
     responseId: saved.id,
     valid,
     counted,
+    uncountedReason,
     paid,
     earnedRs: earningsFor({ paid, valid, counted }),
     sentToFlagsmith,

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BrandMark } from "@/shared/shell/brand-mark";
+import { DEMO_VIDEO_URL, GITHUB_URL } from "@/shared/lib/links";
 
 const PRODUCT_LINKS = [
   { href: "#founders", label: "For founders" },
@@ -10,6 +11,12 @@ const LEGAL_LINKS = [
   { href: "/terms", label: "Terms" },
   { href: "/privacy", label: "Privacy" },
   { href: "/contact", label: "Contact" },
+];
+
+const PROJECT_LINKS = [
+  { href: GITHUB_URL, label: "GitHub" },
+  // Hidden while DEMO_VIDEO_URL is empty (src/shared/lib/links.ts).
+  ...(DEMO_VIDEO_URL ? [{ href: DEMO_VIDEO_URL, label: "Demo video" }] : []),
 ];
 
 const linkClass =
@@ -27,12 +34,23 @@ export function LandingFooter() {
           <p className="mt-2 max-w-[32ch] text-sm text-muted-foreground">Test your pitch. Then build.</p>
           <p className="mt-4 text-xs font-semibold text-muted-foreground">Built for the Flagsmith Toggle Wars hackathon</p>
         </div>
-        <div className="grid grid-cols-2 gap-8 sm:gap-16">
+        <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 sm:gap-12">
           <nav aria-label="Product">
             <ul className="space-y-2">
               {PRODUCT_LINKS.map((l) => (
                 <li key={l.href}>
                   <a href={l.href} className={linkClass}>
+                    {l.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <nav aria-label="Project">
+            <ul className="space-y-2">
+              {PROJECT_LINKS.map((l) => (
+                <li key={l.href}>
+                  <a href={l.href} target="_blank" rel="noopener noreferrer" className={linkClass}>
                     {l.label}
                   </a>
                 </li>

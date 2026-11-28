@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { Check, Eye, Flag, Gift, Lock, Shuffle, Sparkles, Users } from "lucide-react";
+import { Check, Eye, Flag, Gift, Globe, Lock, Shuffle, Sparkles, Users } from "lucide-react";
 import { buttonVariants } from "@/shared/ui/button";
 import { ArrowChip, Mascot } from "@/shared/ui/mascot";
 import { MIN_READ_MS, PAID_RATE_RS } from "@/features/swipe/validity";
 import { BOOST_PRICE_PER_SWIPE_RS, BOOST_SWIPER_SHARE_RS } from "@/features/share/boost";
 import { cn, formatRs } from "@/shared/lib/utils";
+import { PLANS } from "@/shared/lib/plans";
 import { ExampleCard } from "./example-card";
 
 const READ_SECONDS = MIN_READ_MS / 1000;
@@ -26,14 +27,12 @@ export function Hero() {
             <Flag aria-hidden className="size-3.5 text-accent" strokeWidth={2.5} />
             Experiments run on Flagsmith
           </span>
-          <h1 id="hero-title" className="mt-5 text-[2.75rem] md:text-7xl">
-            Test your pitch.
-            <br />
-            <span className="accent-underline">Then build.</span>
+          <h1 id="hero-title" className="mt-5 text-[2.5rem] leading-[1.02] md:text-6xl">
+            Your winning headline goes live on <span className="accent-underline">your real site</span>.
           </h1>
-          <p className="mt-5 max-w-[36ch] text-lg text-muted-foreground md:text-xl">
-            Change one thing, like your headline or your launch reward. Real people swipe, and you see which version makes them
-            sign up.
+          <p className="mt-5 max-w-[40ch] text-lg text-muted-foreground md:text-xl">
+            Through a Flagsmith flag, with no deploy. Change one thing on your pitch, real people swipe, and Flagsmith picks the
+            winner. You approve it, and your site updates.
           </p>
           <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
             <Link href={TEST_AN_IDEA_HREF} className={cn(buttonVariants({ variant: "lime", size: "lg" }), "justify-between gap-4 pl-7 pr-2.5")}>
@@ -46,6 +45,59 @@ export function Hero() {
           </div>
         </div>
         <ExampleCard />
+      </Wrap>
+    </section>
+  );
+}
+
+const SHIP_LOOP = [
+  {
+    icon: Users,
+    title: "Test on swipers",
+    body: "Write 2 to 3 versions of one thing, like your headline. Real people swipe, and each sees exactly one version.",
+  },
+  {
+    icon: Flag,
+    title: "Flagsmith picks the winner",
+    body: "A Flagsmith experiment counts the results. A winner is called only with enough swipers and a 95% chance to beat the control.",
+  },
+  {
+    icon: Globe,
+    title: "Your site updates",
+    body: "You approve, and the same Flagsmith flag serves the winning text on your real site. No deploy, and you can undo it.",
+  },
+];
+
+/** The website-ship loop, straight under the hero. */
+export function ShipLoop() {
+  return (
+    <section aria-labelledby="loop-title" className="pb-16 md:pb-24">
+      <Wrap>
+        <h2 id="loop-title" data-reveal className="text-3xl md:text-5xl">
+          Test, decide, ship. <span className="text-muted-foreground">One flag.</span>
+        </h2>
+        <ol className="mt-8 grid gap-3 md:mt-10 md:grid-cols-3 md:gap-4">
+          {SHIP_LOOP.map(({ icon: Icon, title, body }, i) => (
+            <li
+              key={title}
+              data-reveal
+              style={{ "--i": i } as React.CSSProperties}
+              className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5 md:p-6"
+            >
+              <span className="flex items-center gap-3">
+                <span aria-hidden className="tnum flex size-9 items-center justify-center rounded-full bg-accent text-base font-extrabold text-accent-foreground">
+                  {i + 1}
+                </span>
+                <Icon aria-hidden className="size-5 text-muted-foreground" strokeWidth={2.5} />
+              </span>
+              <h3 className="text-xl">
+                <span className="sr-only">Step {i + 1}: </span>
+                {title}
+              </h3>
+              <p className="text-sm text-muted-foreground md:text-base">{body}</p>
+            </li>
+          ))}
+        </ol>
       </Wrap>
     </section>
   );
@@ -64,7 +116,7 @@ const FOUNDER_STEPS = [
   },
   {
     title: "Reach real people",
-    body: "Your live test shows in the swipe feed, and you get a link to share with your own audience. Paid boosts are planned.",
+    body: "Your live test shows in the swipe feed today, and you get a link to share with your own audience. Paid boosts are planned.",
     tone: "bg-card border border-border neutral-ink",
   },
 ];
@@ -220,19 +272,9 @@ export function Swipers() {
   );
 }
 
-const PAID_PLANS = [
-  {
-    name: "Test pack",
-    price: "Rs 200",
-    unit: "10 tests, Rs 20 each",
-    perks: ["All results and reward claims", "AI drafting and card checker"],
-  },
-  {
-    name: "Big pack",
-    price: "Rs 1,600",
-    unit: "100 tests, Rs 16 each (save 20%)",
-    perks: ["All results and reward claims", "AI drafting and card checker"],
-  },
+/** Planned plans come from src/shared/lib/plans.ts (the same list as the Plan page); Boost is only on the landing page. */
+const PLANNED_PLANS = [
+  ...PLANS.filter((p) => p.status === "soon").map((p) => ({ name: p.name, price: p.price, unit: p.unit ?? "", perks: p.perks })),
   {
     name: "Boost",
     price: `Rs ${BOOST_PRICE_PER_SWIPE_RS}`,
@@ -240,12 +282,7 @@ const PAID_PLANS = [
     perks: ["Higher chance to be shown in the feed", `Swipers get ${formatRs(BOOST_SWIPER_SHARE_RS)} of it`, "Set your own budget"],
   },
 ];
-
-/*
- * What Free gives today, and nothing more: publish() in src/features/decks/server/service.ts lists every live deck in the swipe
- * feed, every deck gets a share link (/d/<slug>), and no deck limit is enforced yet (see /decks/plans).
- */
-const FREE_PERKS = ["Your live test shows in the swipe feed", "A share link for your own audience", "No test limit during the pilot"];
+const CURRENT = PLANS.find((p) => p.status === "current")!;
 
 export function Pricing() {
   return (
@@ -255,19 +292,19 @@ export function Pricing() {
           Simple pricing.
         </h2>
         <p className="mt-3 max-w-[52ch] text-muted-foreground">
-          Free while we pilot. Paid plans are planned and shown so you know where this is going; nothing can be bought yet,
-          and their limits and perks may change.
+          The {CURRENT.name} plan is free today. The other plans are planned and shown so you know where this is going;
+          nothing can be bought yet, and their limits and perks may change.
         </p>
-        <ul className="mt-8 grid gap-3 sm:grid-cols-2 md:mt-10 lg:grid-cols-4 lg:gap-4">
+        <ul className="mt-8 grid gap-3 sm:grid-cols-2 md:mt-10 lg:grid-cols-3 lg:gap-4">
           <li data-reveal className="tile flex flex-col border border-border bg-card neutral-ink p-6 transition-[translate] duration-300 hover:-translate-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xl">Free</h3>
+              <h3 className="text-xl">{CURRENT.name}</h3>
               <span className="rounded-full bg-ink px-2.5 py-1 text-xs font-bold text-ink-foreground">Available now</span>
             </div>
             <p className="stretch-display tnum mt-4 text-5xl font-bold">Rs 0</p>
-            <p className="mt-1 text-sm font-semibold text-ink/70">Free while we pilot</p>
+            <p className="mt-1 text-sm font-semibold text-ink/70">{CURRENT.unit}, free during the hackathon</p>
             <ul className="mt-5 space-y-2 text-sm font-semibold">
-              {FREE_PERKS.map((perk) => (
+              {CURRENT.perks.map((perk) => (
                 <li key={perk} className="flex gap-2">
                   <Check aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={3} />
                   {perk}
@@ -275,11 +312,11 @@ export function Pricing() {
               ))}
             </ul>
             <Link href={TEST_AN_IDEA_HREF} className={cn(buttonVariants({ variant: "ink" }), "mt-6 justify-between pl-6 pr-2 lg:mt-auto")}>
-              Start free
+              Start testing
               <ArrowChip />
             </Link>
           </li>
-          {PAID_PLANS.map((plan, i) => (
+          {PLANNED_PLANS.map((plan, i) => (
             <li
               key={plan.name}
               data-reveal

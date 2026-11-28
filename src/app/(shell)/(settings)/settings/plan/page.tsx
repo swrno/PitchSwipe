@@ -4,6 +4,9 @@ import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { DecksLeftCard } from "@/features/decks/ui/decks-left";
 import { cn } from "@/shared/lib/utils";
+import { PLANS } from "@/shared/lib/plans";
+
+export const metadata = { title: "Plan" };
 
 /**
  * F3 Deck plans (phone 04, web 06). Everyone is on the Flagsmith Hackathon plan; paid plans say "Coming soon"
@@ -16,38 +19,18 @@ export default function DeckPlansPage() {
   return (
     <div className="space-y-6">
       <p className="text-muted-foreground">
-        One test has 2 or 3 versions. Boost is not on sale yet.
+        One test has 2 or 3 versions. You are on the Flagsmith Hackathon plan today. The other plans are planned, not on sale yet, and their limits may change.
       </p>
 
       <DecksLeftCard />
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <Plan
-          name="Flagsmith Hackathon"
-          price="Rs 0"
-          unit="1,000 tests"
-          perks={["1,000 free tests", "Everything in 100 tests", "For Flagsmith Hackathon teams"]}
-          current
-        />
-        <Plan name="Free" price="Rs 0" perks={["1 live test", "Personal link only"]} soon />
-        <Plan
-          name="10 tests"
-          price="Rs 200"
-          unit="Rs 20 a test"
-          perks={["Listed in the swipe feed", "Free audience targeting", "AI drafting and AI preview"]}
-          soon
-        />
-        <Plan
-          name="100 tests"
-          price="Rs 1,600"
-          unit="Rs 16 a test"
-          perks={["Everything in 10 tests", "For founders testing many ideas or products"]}
-          badge="Save 20%"
-          soon
-        />
+        {PLANS.map((p) => (
+          <Plan key={p.id} name={p.name} price={p.price} unit={p.unit} perks={p.perks} badge={p.badge} current={p.status === "current"} soon={p.status === "soon"} />
+        ))}
       </div>
 
-      <p className="text-sm text-muted-foreground">Paid plans are coming soon; prices are placeholders.</p>
+      <p className="text-sm text-muted-foreground">Plans marked Coming soon are not built yet; prices are placeholders and none of their limits are enforced.</p>
     </div>
   );
 }

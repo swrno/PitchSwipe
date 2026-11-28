@@ -2,7 +2,9 @@
  * Builds the whole Results / Who swiped payload from aggregates. Pure: the server
  * loader (load.ts) feeds it, so the screens and GET /api/results/[deckId] show the same numbers.
  */
+import { defaultHypothesis } from "@/features/flagsmith/hypothesis";
 import { LIMITS } from "@/shared/lib/limits";
+import { plural } from "@/shared/lib/plural";
 import { parsePrice } from "@/features/decks/price";
 import { shapeDemandCurve, type PriceArm } from "@/features/demand-curve";
 import type { FlagsmithExperimentResults } from "@/types";
@@ -18,6 +20,8 @@ import {
   type ClaimantInput,
 } from "./leaderboard";
 import { buildSwipesByDay, type DailyRow } from "./daily";
+import { notEnoughText } from "./labels";
+import { presentPriceCurve } from "./price";
 import { joinRate } from "./rules";
 import { buildSegmentView } from "./segments";
 import { STATE_TILES } from "./state-tiles";
@@ -25,6 +29,8 @@ import {
   LEADER_FILTERS,
   type AssistantNote,
   type DeckMeta,
+  type EvidenceView,
+  type FlagsmithPanelView,
   type InterestsTab,
   type LeaderFilter,
   type LeaderRow,
@@ -37,6 +43,25 @@ import {
   type TotalsView,
   type WhoSwipedView,
 } from "./types";
+
+/** What Flagsmith reported per variant, keyed by card key (Flagsmith's "control" already mapped to the control card). */
+export interface FlagsmithDetailInput {
+  experimentId: string;
+  /** "final" once Flagsmith marks the results final, else null (still running). */
+  status: string | null;
+  srmPValue: number | null;
+  srmSource: "flagsmith" | "local" | null;
+  computedAt: Date | null;
+  variants: {
+    key: string;
+    isControl: boolean;
+    identities: number;
+    conversions: number | null;
+    chanceToWin: number | null;
+    lift: number | null;
+    credibleInterval: [number, number] | null;
+  }[];
+}
 
 export interface PayloadInput {
   deck: DeckMeta;
@@ -54,6 +79,10 @@ export interface PayloadInput {
   dailyRows?: readonly DailyRow[];
   /** Viewer's IANA time zone; validated, falls back to Asia/Kolkata. */
   timeZone?: string | null;
+  /** The parsed Flagsmith numbers for the Flagsmith panel. Absent in older callers: the panel then uses `flagsmith`. */
+  flagsmithDetail?: FlagsmithDetailInput | null;
+  /** "View in Flagsmith" link, built from non-secret ids. Null when they are not configured. */
+  flagsmithUrl?: string | null;
 }
 
 const rateRow = (t: Tally) => ({ ...t, rate: joinRate(t.joined, t.swipers) });
@@ -84,7 +113,7 @@ function buildLocation(agg: DeckAggregates): LocationTab {
     tiles,
     hiddenNote:
       view.other && hiddenSwipers > 0
-        ? `Not shown: ${view.other.swipers} swipers from states with under ${LIMITS.groupMinSize} people each (${view.other.joined} of them joined). You never see anyone's IP.`
+        ? `Not shown: ${plural(view.other.swipers, "swiper")} from states with under ${LIMITS.groupMinSize} people each (${view.other.joined} of them joined). You never see anyone's IP.`
         : null,
   };
 }
@@ -114,7 +143,7 @@ function buildTarget(agg: DeckAggregates, roles: string[], topCard: { label: str
       swipers: agg.total.swipers,
       saidYes: agg.total.saidYes,
       joined: agg.total.joined,
-      text: `Total: ${t.swipers} + ${o.swipers} = ${agg.total.swipers} swipers · ${t.saidYes} + ${o.saidYes} = ${agg.total.saidYes} said yes · ${t.joined} + ${o.joined} = ${agg.total.joined} joined. Every swiper has a role, so no one is left out.`,
+      text: `Total: ${t.swipers} + ${o.swipers} = ${plural(agg.total.swipers, "swiper")} · ${t.saidYes} + ${o.saidYes} = ${agg.total.saidYes} said yes · ${t.joined} + ${o.joined} = ${agg.total.joined} joined. Every swiper has a role, so no one is left out.`,
     },
     insight: targetInsight({ target, everyone, total: agg.total, topCard }),
   };
@@ -207,6 +236,98 @@ export function unitLabelFor(valueText: string): string {
   return unit.replace("/", "/ ").trim();
 }
 
+const EXPERIMENT_METRIC = "reward_claim";
+
+/** How much data there is, and the "Not enough data yet" text with its progress fraction. */
+export function buildEvidence(input: {
+  flagsmith: FlagsmithExperimentResults | null;
+  detail?: FlagsmithDetailInput | null;
+  byCard: Record<string, Tally>;
+  cardKeys: readonly string[];
+  controlKey: string;
+  unit: string;
+}): EvidenceView {
+  const needed = LIMITS.minIdentitiesPerCard;
+  // Flagsmith's exposed identities decide the winner call, so they are what the progress counts; without
+  // Flagsmith (local split) it is the counted swipers per card.
+  const counts = input.flagsmith
+    ? input.cardKeys.map((k) => input.flagsmith!.cards.find((c) => c.variantKey === k)?.identities ?? 0)
+    : input.cardKeys.map((k) => input.byCard[k]?.swipers ?? 0);
+  const perCardMin = counts.length ? Math.min(...counts) : 0;
+  const enough = counts.length > 0 && perCardMin >= needed;
+  const hasInference = input.detail
+    ? input.detail.variants.some((v) => !v.isControl && v.chanceToWin !== null)
+    : (input.flagsmith?.cards ?? []).some((c) => c.variantKey !== input.controlKey && c.chanceToBeatControl > 0);
+  return {
+    needed,
+    perCardMin,
+    enough,
+    hasInference,
+    fraction: Math.max(0, Math.min(1, perCardMin / needed)),
+    text: enough ? null : notEnoughText(perCardMin, input.unit),
+    unit: input.unit,
+  };
+}
+
+function buildFlagsmithPanel(input: PayloadInput): FlagsmithPanelView {
+  const { deck, cards, flagsmith, flagsmithDetail: detail } = input;
+  const label = (key: string) => cards.find((c) => c.key === key)?.label ?? key;
+  const base = { flagName: deck.flagName, metric: EXPERIMENT_METRIC, url: input.flagsmithUrl ?? null };
+  if (deck.localSplitReason !== undefined) {
+    return {
+      ...base,
+      mode: "local",
+      experimentId: null,
+      status: null,
+      variants: [],
+      srmPValue: null,
+      srmSource: null,
+      srmWarning: false,
+      computedAt: null,
+      unavailable: false,
+      localReason: deck.localSplitReason,
+    };
+  }
+  const experimentId = detail?.experimentId ?? flagsmith?.experimentId ?? null;
+  const status = deck.status === "closed" ? "Archived" : detail?.status === "final" ? "Final" : deck.status === "decided" || deck.status === "shipped" ? "Completed" : "Running";
+  const variants = detail
+    ? detail.variants.map((v) => ({
+        key: v.key,
+        label: label(v.key),
+        isControl: v.isControl,
+        exposures: v.identities,
+        conversions: v.conversions,
+        chanceToWin: v.isControl ? null : v.chanceToWin,
+        lift: v.isControl ? null : v.lift,
+        ciLow: v.isControl || !v.credibleInterval ? null : v.credibleInterval[0],
+        ciHigh: v.isControl || !v.credibleInterval ? null : v.credibleInterval[1],
+      }))
+    : (flagsmith?.cards ?? []).map((c) => ({
+        key: c.variantKey,
+        label: label(c.variantKey),
+        isControl: c.variantKey === input.controlKey,
+        exposures: c.identities,
+        conversions: null,
+        chanceToWin: c.variantKey === input.controlKey || c.chanceToBeatControl <= 0 ? null : c.chanceToBeatControl,
+        lift: null,
+        ciLow: null,
+        ciHigh: null,
+      }));
+  return {
+    ...base,
+    mode: "flagsmith",
+    experimentId,
+    status: experimentId ? status : null,
+    variants,
+    srmPValue: detail?.srmPValue ?? null,
+    srmSource: detail?.srmSource ?? null,
+    srmWarning: flagsmith?.srmWarning ?? false,
+    computedAt: (detail?.computedAt ?? flagsmith?.refreshedAt)?.toISOString() ?? null,
+    unavailable: flagsmith === null,
+    localReason: "",
+  };
+}
+
 export function buildResultsPayload(input: PayloadInput): ResultsPayload {
   const { aggregates: agg, cards, deck, flagsmith } = input;
 
@@ -219,7 +340,24 @@ export function buildResultsPayload(input: PayloadInput): ResultsPayload {
   const leaderboard = {} as Record<LeaderFilter, LeaderRow[]>;
   for (const f of LEADER_FILTERS) leaderboard[f] = buildLeaderboard(cards, agg.byCard[f], f, chances);
 
-  const verdict = buildVerdict(cards, input.controlKey, flagsmith);
+  let verdict = buildVerdict(cards, input.controlKey, flagsmith);
+  const cardKeys = cards.map((c) => c.key);
+  const evidence = buildEvidence({
+    flagsmith,
+    detail: input.flagsmithDetail,
+    byCard: agg.byCard.everyone,
+    cardKeys,
+    controlKey: input.controlKey,
+    unit: deck.variable === "price" && deck.priceMode === "level" ? "price" : "card",
+  });
+  if (deck.localSplitReason !== undefined) {
+    verdict = { ...verdict, headline: "Local split: no winner is called.", pill: "Local split" };
+  } else if (verdict.kind === "none" || verdict.kind === "collecting") {
+    verdict = {
+      ...verdict,
+      headline: evidence.text ? `${evidence.text}.` : "Not enough data yet: waiting for Flagsmith's numbers.",
+    };
+  }
 
   const topTarget = leaderboard.target[0];
   const topCard =
@@ -234,7 +372,7 @@ export function buildResultsPayload(input: PayloadInput): ResultsPayload {
     target: buildTarget(agg, input.targetRoles, topCard),
     source: buildSource(agg, cards, verdict.leaderLabel),
     interests: buildInterests(agg),
-    saidYesVsActed: saidYesVsActed(agg.total),
+    saidYesVsActed: saidYesVsActed(agg.total, agg.saidYesNotJoined),
     swipesByDay: buildSwipesByDay(input.dailyRows ?? [], input.now, input.timeZone),
   };
 
@@ -242,11 +380,13 @@ export function buildResultsPayload(input: PayloadInput): ResultsPayload {
   if (deck.variable === "price" && deck.priceMode === "level") {
     const arms = priceArms(cards, agg.byCard.everyone);
     if (arms.length >= 2) {
-      priceCurve = shapeDemandCurve({
-        arms,
-        srmWarning: flagsmith?.srmWarning ?? false,
-        unitLabel: unitLabelFor(cards[0]?.valueText ?? ""),
-      });
+      priceCurve = presentPriceCurve(
+        shapeDemandCurve({
+          arms,
+          srmWarning: flagsmith?.srmWarning ?? false,
+          unitLabel: unitLabelFor(cards[0]?.valueText ?? ""),
+        }),
+      );
     }
   }
 
@@ -258,6 +398,9 @@ export function buildResultsPayload(input: PayloadInput): ResultsPayload {
 
   return {
     deck,
+    hypothesis: defaultHypothesis(cardKeys),
+    evidence,
+    flagsmith: buildFlagsmithPanel(input),
     verdict,
     totals: buildTotals(agg),
     leaderboard,

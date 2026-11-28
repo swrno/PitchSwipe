@@ -1,5 +1,6 @@
 /** Every sentence the assistant shows. Code fills every number from Flagsmith's own results. */
 import { percent } from "./decided";
+import { plural } from "@/shared/lib/plural";
 import type {
   AlertRecord,
   AlertView,
@@ -22,7 +23,7 @@ export function cardName(deck: Pick<WatchedDeck, "noun">, key: string): string {
 
 export function alertTexts(deck: DeckNames, winnerKey: string, chance: number, swipers: number | null) {
   const headline = `${deck.productName} ${deck.noun} test: ${winnerKey} has a ${percent(chance)}% chance of being best.`;
-  const counted = swipers === null ? "All checks passed." : `${swipers} swipers, all checks passed.`;
+  const counted = swipers === null ? "All checks passed." : `${plural(swipers, "swiper")}, all checks passed.`;
   return { headline, body: `${counted} Nothing changes until you approve.` };
 }
 
