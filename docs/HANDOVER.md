@@ -14,7 +14,7 @@ Nothing secret is written here. Keys, passwords and the server env are handed ov
 | Live site | https://noor-api.centralindia.cloudapp.azure.com (`/api/health` shows the deployed commit) |
 | Server | One Azure VM, Ubuntu 22.04, 2 vCPU, 1 GB RAM + 3 GB swap, Central India. Public IP `20.204.106.112` |
 | App | `next start` on `127.0.0.1:3000` behind nginx (HTTPS from Let's Encrypt), systemd service `pitchswipe` |
-| Database | MongoDB 7 on the same VM, localhost only, auth on, nightly backups |
+| Database | MongoDB Atlas since 28 Nov 2026 (connection string in `MONGODB_URI`), with nightly backups to the VM and an encrypted off-site copy. The VM's own MongoDB 7 still runs and holds the data from before the switch |
 | Accounts | Firebase Authentication, project `pitchswipe-cadfd` |
 | Experiments | Flagsmith Cloud, project **PitchSwipe** |
 | Code and deploys | GitHub `swrno/PitchSwipe` (public, the final submission repo; named `swrno/PitchSwipe-main` until 28 Nov 2026, and GitHub redirects the old name); every push to `main` that passes CI deploys itself |
@@ -134,17 +134,25 @@ Host pitchswipe
 
 ### Database
 
-MongoDB listens on `127.0.0.1:27017` only. The app connects as user `pitchswipe` (password in `MONGODB_URI`); the
-`admin` user is for maintenance and the nightly backup. Both passwords are in `/root/.pitchswipe-mongo` (root only,
-as `MONGO_ADMIN_PASSWORD=...` and `MONGO_APP_PASSWORD=...`; keep them there). To open a shell on the server:
+Since 28 Nov 2026 the app uses a MongoDB Atlas cluster, database `pitchswipe`. The connection string, with the
+app's user and password, is `MONGODB_URI` in `/etc/pitchswipe.env`. **Keep it in double quotes there:** an Atlas URI
+contains `&`, and the cron jobs read the file with the shell, which cuts an unquoted value at the `&`. Atlas accepts
+connections only from addresses on the cluster's IP access list (Network Access in Atlas); the VM connects today. To
+open a shell from the server:
 
 ```bash
-sudo grep MONGO_ADMIN_PASSWORD /root/.pitchswipe-mongo     # prints MONGO_ADMIN_PASSWORD=<password>
-mongosh --host 127.0.0.1 -u admin --authenticationDatabase admin pitchswipe   # paste only the part after =
+sudo bash -c 'set -a; . /etc/pitchswipe.env; mongosh "$MONGODB_URI"'
 ```
 
-To reach the database from your own machine (for example `npm run db:sync-indexes`), open a tunnel; the steps are
-under "Indexes" in [infra/vm/README.md](../infra/vm/README.md).
+To reach it from your own machine (for example `npm run db:sync-indexes`), see "Indexes" in
+[infra/vm/README.md](../infra/vm/README.md).
+
+**The VM's own MongoDB 7** (`127.0.0.1:27017`, auth on) still runs with the data from before the switch: 3 accounts,
+6 decks, 2 saved chats and the decks' Flagsmith state. A dump taken just before the switch is kept, outside the
+rotation, in `/var/backups/pitchswipe-pre-atlas/`. Its `admin` and `pitchswipe` passwords are in
+`/root/.pitchswipe-mongo` (root only). To switch the site back, restore
+`/etc/pitchswipe.env.bak-20261128T180240Z-before-atlas` over `/etc/pitchswipe.env` and restart the app; anything
+written to Atlas in between stays in Atlas only.
 
 ### Uptime check
 
@@ -157,17 +165,16 @@ the Actions tab. Details under "Uptime check" in [infra/vm/README.md](../infra/v
 ### Backups
 
 `/usr/local/bin/pitchswipe-backup` runs every night at 02:15 UTC (`/etc/cron.d/pitchswipe-backup`) and logs under the
-tag `pitchswipe-backup` (`journalctl -t pitchswipe-backup`). It writes
+tag `pitchswipe-backup` (`journalctl -t pitchswipe-backup`). It dumps the database named in `MONGODB_URI`, with the
+app's own credentials, so it follows the database when it moves (Atlas since 28 Nov 2026). It writes
 `/var/backups/pitchswipe/pitchswipe-<UTC time>.archive.gz` and keeps the newest 7. List them with
 `sudo ls -lt /var/backups/pitchswipe`. The script and its cron file are in the repo as `infra/vm/pitchswipe-backup` and `infra/vm/pitchswipe-backup.cron`.
 
-**Off-site copy (needs a one-time install).** `.github/workflows/offsite-backup.yml` copies the newest backup off
-the VM every day at 03:30 UTC, encrypted with gpg (AES256) using the `BACKUP_PASSPHRASE` secret, and keeps it as a
-workflow artifact for 30 days. It works only after the owner does the one-time steps under "Off-site backup" in
-[infra/vm/README.md](../infra/vm/README.md): install `/usr/local/bin/pitchswipe-backup-export`, add one line to
-`/etc/sudoers.d/pitchswipe-deploy` (checked with `visudo -cf` first), and set the `BACKUP_PASSPHRASE` repository
-secret. Until then the backups are on the VM only (if the VM's disk is lost, so are they), and the workflow fails
-every day once it is on `main`, emailing a failure each time.
+**Off-site copy.** `.github/workflows/offsite-backup.yml` copies the newest backup off the VM every day at 03:30
+UTC, encrypted with gpg (AES256) using the `BACKUP_PASSPHRASE` secret, and keeps it as a workflow artifact for 30
+days. The one-time install is done: `/usr/local/bin/pitchswipe-backup-export`, one line in
+`/etc/sudoers.d/pitchswipe-deploy` and the `BACKUP_PASSPHRASE` repository secret. On a rebuilt VM, repeat the steps
+under "Off-site backup" in [infra/vm/README.md](../infra/vm/README.md).
 
 - The repo is public, so **anyone signed in to GitHub can download the artifacts**; that is why they are encrypted.
 - **Losing the passphrase makes every copy useless.** GitHub never shows a secret again: keep the passphrase in a
@@ -180,9 +187,12 @@ enter the passphrase, copy the result to the VM as `/root/pitchswipe-restore.arc
 run the commands below with `--archive=/root/pitchswipe-restore.archive.gz`. The full steps are under "Restore from an
 off-site copy" in [infra/vm/README.md](../infra/vm/README.md).
 
-**A restore has never been rehearsed.** Before you need one, check that the `admin` user is allowed to restore (in
-mongosh, `db.getSiblingDB("admin").getUser("admin")` should show `root`, `restore` or `readWriteAnyDatabase`), and try
-it into a scratch database first, which leaves the live data alone:
+The restore commands below assume the database is named `pitchswipe`, as in `MONGODB_URI` today; if the URI ever
+names another database, change `pitchswipe.*` in them to match.
+
+**A restore has never been rehearsed.** Rehearse one into a scratch database on the VM's own MongoDB, which the site
+no longer uses, so the live data is not touched. First check that its `admin` user is allowed to restore (in mongosh,
+`db.getSiblingDB("admin").getUser("admin")` should show `root`, `restore` or `readWriteAnyDatabase`):
 
 ```bash
 sudo bash -c '. /root/.pitchswipe-mongo; mongorestore --host 127.0.0.1 --username admin \
@@ -191,12 +201,12 @@ sudo bash -c '. /root/.pitchswipe-mongo; mongorestore --host 127.0.0.1 --usernam
   --nsInclude "pitchswipe.*" --nsFrom "pitchswipe.*" --nsTo "pitchswipe_restoretest.*"'
 ```
 
-The real restore **replaces** the data in every collection the backup contains. Stop the app first:
+The real restore goes into the database the app uses (`MONGODB_URI`, Atlas) and **replaces** the data in every
+collection the backup contains. Backups made before 28 Nov 2026 hold the VM's data, not Atlas's. Stop the app first:
 
 ```bash
 sudo systemctl stop pitchswipe
-sudo bash -c '. /root/.pitchswipe-mongo; mongorestore --host 127.0.0.1 --username admin \
-  --password "$MONGO_ADMIN_PASSWORD" --authenticationDatabase admin --gzip \
+sudo bash -c 'set -a; . /etc/pitchswipe.env; mongorestore --uri "$MONGODB_URI" --gzip \
   --archive=/var/backups/pitchswipe/<file>.archive.gz --nsInclude "pitchswipe.*" --drop'
 sudo systemctl start pitchswipe
 ```
@@ -265,10 +275,10 @@ Once you have access, replace the secrets the previous owner held. One at a time
   that `/api/health` shows `"firebaseAdmin":true`, then delete the old key on the same Keys tab.
 - **Flagsmith:** Organisation Settings -> API Access. Create a new key, swap `FLAGSMITH_ADMIN_API_KEY`, restart, then
   delete the old `pitchswipe-server` key.
-- **MongoDB passwords (optional):** the `pitchswipe` user's password is in both `/root/.pitchswipe-mongo`
-  (`MONGO_APP_PASSWORD`) and `MONGODB_URI`; change both and restart the app. The `admin` password is only in
-  `/root/.pitchswipe-mongo` (`MONGO_ADMIN_PASSWORD`), but the nightly backup uses it, so update that file at the same
-  moment and check the next backup with `journalctl -t pitchswipe-backup`.
+- **MongoDB password (optional):** the app's Atlas password is only in `MONGODB_URI`. Change it in Atlas (Database
+  Access, the app's user), put the new URI in `/etc/pitchswipe.env` (in double quotes) and restart the app. The
+  nightly backup reads the same line, so check the next one with `journalctl -t pitchswipe-backup`. The VM's old
+  MongoDB keeps its own passwords in `/root/.pitchswipe-mongo`.
 - **`BACKUP_PASSPHRASE` (once the off-site copy is on):** set a new one (`openssl rand -base64 32`) and store it in
   your password manager. Copies made before the change still need the old passphrase, so keep it until they expire
   (30 days).
@@ -301,7 +311,8 @@ Checks: `npm run typecheck`, `npm run lint`, `npm test`.
 - **Starter feed decks:** `npm run seed:feed` checks 100 decks (25 ideas x headline, description, price, launch
   reward, in `scripts/seed/feed-ideas.mjs`) and writes nothing. `npm run seed:feed -- --yes` writes and publishes them
   under the house account "PitchSwipe Ideas Lab" (its name shows on each card), one Flagsmith experiment per deck. Run
-  it on the server (MongoDB is localhost only) with the server env loaded, once the owner has approved the ideas.
+  it with the server env loaded (on the server, or on a machine on the Atlas access list), once the owner has
+  approved the ideas.
   Running it again adds only what is missing.
 
 The MongoDB store test is opt-in. It refuses any database whose name does not start with `pitchswipe_it_` and drops
@@ -324,8 +335,13 @@ that database at the end. It does not check the host, so only ever point it at a
 - **Store releases:** Android release signing and a Play Console account. PR #29 (open, never run) adds a manual
   Android build-and-release workflow that signs builds once four `ANDROID_KEY*` secrets exist. iOS needs an Apple
   Developer account and signing. The app id `app.pitchswipe.mobile` is a placeholder.
-- **Operations:** backups are on the VM only until the off-site copy is switched on (see [Backups](#backups)), and a
-  restore has never been rehearsed; uptime
+- **Atlas:** who owns the Atlas account and which tier the cluster is on is not recorded here. A free M0 cluster has
+  no Atlas backups of its own, so the nightly dump and its off-site copy would be the only copies. Its data so far
+  comes from the seed scripts: 400 of its 406 users are seeded swipers on `@pitchswipe.invalid`, marked as counting,
+  so live results include seeded swipes until they are removed or labelled. The VM's own MongoDB still runs and uses
+  memory on the 1 GB box; once nobody needs the pre-switch data, `sudo systemctl disable --now mongod` (the dump in
+  `/var/backups/pitchswipe-pre-atlas/` stays).
+- **Operations:** a restore has never been rehearsed (see [Backups](#backups)); uptime
   alerting is a GitHub workflow that emails one person (see [Uptime check](#uptime-check)), not a paging service;
   1 GB RAM is tight; the site runs on the Azure DNS name, not a custom domain.
 - **Legal and product:** the terms and privacy notice are unreviewed drafts; no licence chosen; swiper earnings are

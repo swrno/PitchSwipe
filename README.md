@@ -128,7 +128,8 @@ accounts and a real database.
   Azure VM (Ubuntu 22.04), with HTTPS from Let's Encrypt.
 - **Accounts:** Firebase Authentication in the browser; API routes verify the ID token with the Firebase Admin
   SDK.
-- **Data:** MongoDB 7 on the same VM (localhost only, authentication on, nightly backups), through Mongoose.
+- **Data:** MongoDB Atlas through Mongoose, with nightly backups to the VM and an encrypted off-site copy (MongoDB 7
+  on the VM itself until 28 Nov 2026).
 - **Experiments:** Flagsmith decides the winner: at least 50 identities per card, a 95% chance, and no
   sample-ratio mismatch.
 - **AI:** Claude through the official Anthropic SDK for drafting, the results assistant and insight wording.
