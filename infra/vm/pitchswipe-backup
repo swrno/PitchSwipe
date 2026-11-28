@@ -1,8 +1,44 @@
 #!/usr/bin/env bash
-# Nightly dump of the pitchswipe database (gzipped archive), keeping the last 7. Run by /etc/cron.d/pitchswipe-backup.
+# Nightly dump of the database the app uses (MONGODB_URI in /etc/pitchswipe.env), as a gzipped archive, keeping the
+# newest 7. Run by /etc/cron.d/pitchswipe-backup. It dumps only the database named in the URI, with the app's own
+# credentials, so a backup never holds more than the app itself can read. It follows MONGODB_URI, so it keeps working
+# when the database moves (MongoDB Atlas since 28 Nov 2026; the VM's own MongoDB before that).
 set -euo pipefail
-. /root/.pitchswipe-mongo
-out=/var/backups/pitchswipe/pitchswipe-$(date -u +%Y%m%dT%H%M%SZ).archive.gz
-mongodump --quiet --host 127.0.0.1 --port 27017 --username admin --password "$MONGO_ADMIN_PASSWORD" --authenticationDatabase admin --db pitchswipe --gzip --archive="$out"
-chmod 600 "$out"
-ls -1t /var/backups/pitchswipe/pitchswipe-*.archive.gz | tail -n +8 | xargs -r rm -f
+umask 077
+
+ENV_FILE=/etc/pitchswipe.env
+BACKUP_DIR=/var/backups/pitchswipe
+KEEP=7
+ME=pitchswipe-backup
+
+die() { echo "$ME: $*" >&2; exit 1; }
+
+# Read the one line rather than sourcing the file: systemd reads it as plain KEY=value, and a value such as an Atlas URI
+# with "&" in it is not valid shell unless quoted. Strip one pair of surrounding quotes, as systemd does.
+line="$(grep -E '^MONGODB_URI=' "$ENV_FILE" | tail -n 1 || true)"
+uri="${line#MONGODB_URI=}"
+re_dq='^"(.*)"$'
+re_sq="^'(.*)'\$"
+if [[ "$uri" =~ $re_dq || "$uri" =~ $re_sq ]]; then uri="${BASH_REMATCH[1]}"; fi
+[[ -n "$uri" ]] || die "MONGODB_URI is not set in $ENV_FILE"
+# The database is the URI's path: mongodb[+srv]://[user:pass@]hosts/<db>[?options]. Without one, mongodump would dump
+# every database the user can read.
+db="$(printf '%s' "$uri" | sed -nE 's#^mongodb(\+srv)?://[^/]+/([^/?]+).*$#\2#p')"
+[[ -n "$db" ]] || die "MONGODB_URI names no database; refusing to dump every database"
+
+# Work inside the backup directory so the finished file is moved into place in one step. The URI goes to mongodump in
+# a root-only config file, not on the command line, where any user on the VM could read it with ps.
+mkdir -p "$BACKUP_DIR"
+work="$(mktemp -d "$BACKUP_DIR/.work.XXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+printf "uri: '%s'\n" "${uri//\'/\'\'}" > "$work/config.yaml"
+
+name="pitchswipe-$(date -u +%Y%m%dT%H%M%SZ).archive.gz"
+mongodump --quiet --config="$work/config.yaml" --gzip --archive="$work/$name"
+[[ -s "$work/$name" ]] || die "mongodump wrote an empty file"
+gzip -t -- "$work/$name" || die "mongodump wrote an incomplete gzip file"
+chmod 600 "$work/$name"
+mv -- "$work/$name" "$BACKUP_DIR/$name"
+echo "$ME: wrote $name ($(stat -c %s -- "$BACKUP_DIR/$name") bytes, database $db)"
+
+ls -1t "$BACKUP_DIR"/pitchswipe-*.archive.gz | tail -n +$((KEEP + 1)) | xargs -r rm -f --

@@ -20,8 +20,9 @@ internet :80  -> nginx -> 301 to https (except /.well-known/acme-challenge/)
 | `/etc/cron.d/pitchswipe` | the two scheduled jobs: assistant watcher every 5 minutes, audio cleanup daily (`pitchswipe-cron` here) |
 | `/usr/local/bin/pitchswipe-activate` | installs a release (`pitchswipe-activate` here) |
 | `/etc/sudoers.d/pitchswipe-deploy` | what the `deploy` user may run as root (`pitchswipe-deploy.sudoers` here) |
-| `/usr/local/bin/pitchswipe-backup` | nightly MongoDB backup, run by `/etc/cron.d/pitchswipe-backup` at 02:15 UTC (`pitchswipe-backup` and `pitchswipe-backup.cron` here; it reads the MongoDB `admin` password from root-only `/root/.pitchswipe-mongo`) |
+| `/usr/local/bin/pitchswipe-backup` | nightly backup of the database in `MONGODB_URI` (Atlas since 28 Nov 2026), run by `/etc/cron.d/pitchswipe-backup` at 02:15 UTC (`pitchswipe-backup` and `pitchswipe-backup.cron` here; it reads `MONGODB_URI` from `/etc/pitchswipe.env` and dumps with the app's own credentials) |
 | `/var/backups/pitchswipe/` | the backups: `pitchswipe-<UTC time>.archive.gz`, root only, newest 7 kept |
+| `/var/backups/pitchswipe-pre-atlas/` | the last dump of the VM's own MongoDB, taken just before the switch to Atlas; not rotated |
 | `/usr/local/bin/pitchswipe-backup-export` | writes the newest backup to stdout for the off-site copy (`pitchswipe-backup-export` here; not installed until the owner does the steps under "Off-site backup") |
 
 ## How a deploy happens
@@ -58,7 +59,7 @@ Without `BACKUP_PASSPHRASE` the run fails before connecting and uploads nothing;
 
 **The repo is public: anyone signed in to GitHub can download these artifacts.** That is why they are encrypted, and why the passphrase must stay secret. **If the passphrase is lost, every copy is useless**: GitHub never shows a secret again, so keep the passphrase in a password manager and hand it over with the server env. When you change it, keep the old one for 30 days, because older artifacts still need it.
 
-A failed scheduled run is emailed to one person, the same way as the uptime check (see "Uptime check"), and the same 60-day rule applies: in a public repo GitHub switches the schedule off after 60 days without repository activity. The `deploy` key can now read the backup. It could already ship app code that runs as the `pitchswipe` user and reads the whole `pitchswipe` database through `MONGODB_URI`, and the nightly dump is limited to that database (`mongodump --db pitchswipe` in `pitchswipe-backup`), so the export exposes nothing new. Keep it that way: if the dump is ever widened to the whole server, the archive would also hold the `admin` database with the password hashes of every MongoDB user, which the key cannot read today.
+A failed scheduled run is emailed to one person, the same way as the uptime check (see "Uptime check"), and the same 60-day rule applies: in a public repo GitHub switches the schedule off after 60 days without repository activity. The `deploy` key can now read the backup. It could already ship app code that runs as the `pitchswipe` user and reads the whole `pitchswipe` database through `MONGODB_URI`, and the nightly dump uses that same `MONGODB_URI` (and refuses one that names no database), so the export exposes nothing new. Keep it that way: a dump made with an admin user, or of every database, could hold other databases and password hashes that the key cannot read today.
 
 Until the steps below are done and the secret is set, the workflow still runs every day once it is on `main` and fails (no `BACKUP_PASSPHRASE`, or the export script or sudoers line missing), so the person it emails gets a failure email each day. Install first, or expect those emails. GitHub only runs a schedule, and only shows the "Run workflow" button, for workflow files on the default branch.
 
@@ -71,7 +72,7 @@ Nothing here is installed yet. A deploy ships only the built app, so copy the tw
 scp infra/vm/pitchswipe-backup-export infra/vm/pitchswipe-deploy.sudoers <your-user>@noor-api.centralindia.cloudapp.azure.com:~/
 
 # on the VM
-sudo grep -n mongodump /usr/local/bin/pitchswipe-backup   # should show --db pitchswipe; see the note above if not
+sudo grep -n MONGODB_URI /usr/local/bin/pitchswipe-backup   # should read MONGODB_URI from /etc/pitchswipe.env; see the note above if not
 sudo install -o root -g root -m 755 ~/pitchswipe-backup-export /usr/local/bin/pitchswipe-backup-export
 sudo cat /etc/sudoers.d/pitchswipe-deploy          # today: the single pitchswipe-activate line
 sudo diff /etc/sudoers.d/pitchswipe-deploy ~/pitchswipe-deploy.sudoers   # adds comments and one export line only
@@ -108,7 +109,7 @@ Then the GitHub side:
    ```
 
    The result is the whole database in plain form, users' details included: keep it on an encrypted disk and delete it when you are done.
-4. Copy it to the VM (a rebuilt VM needs MongoDB and the `admin` user set up first) and put it somewhere only root can read:
+4. Copy it to the VM (a rebuilt VM needs the MongoDB tools and `/etc/pitchswipe.env` first, and the rehearsal needs the VM's own MongoDB) and put it somewhere only root can read:
 
    ```
    scp pitchswipe-restore.archive.gz <your-user>@noor-api.centralindia.cloudapp.azure.com:~/
@@ -140,17 +141,19 @@ Add the keys to `/etc/pitchswipe.env`. Releases ship only the built app (no `scr
 
 ## Real mode on the VM
 
-### MongoDB (local, on the VM)
+### MongoDB
 
-MongoDB runs on the VM itself, listening on `127.0.0.1:27017` only (not reachable from the internet), with authorization on and the WiredTiger cache capped at 256 MB to fit the 1 GB box. The app connects as user `pitchswipe`, which has `readWrite` on database `pitchswipe` and nothing else.
+Since 28 Nov 2026 the app uses MongoDB Atlas: `MONGODB_URI` in `/etc/pitchswipe.env`, in double quotes because an Atlas URI contains `&` and the cron jobs read the file with the shell. Atlas accepts connections only from addresses on the cluster's IP access list.
+
+The VM's own MongoDB still runs and holds the data from before the switch (its last dump is in `/var/backups/pitchswipe-pre-atlas/`). It runs on the VM itself, listening on `127.0.0.1:27017` only (not reachable from the internet), with authorization on and the WiredTiger cache capped at 256 MB to fit the 1 GB box. Until the switch the app connected as user `pitchswipe`, which has `readWrite` on database `pitchswipe` and nothing else.
 
 - The credentials are in `/root/.pitchswipe-mongo` (root only). Do not copy them anywhere else.
-- `MONGODB_URI` is already in `/etc/pitchswipe.env`.
+- The app's old URI for it is in `/etc/pitchswipe.env.bak-20261128T180240Z-before-atlas`.
 - `systemctl status mongod` and `journalctl -u mongod` for the database service.
 
 ### Indexes
 
-Releases ship no `scripts/`, so indexes are created from a local checkout through an SSH tunnel:
+Releases ship no `scripts/`, so indexes are created from a local checkout. For Atlas no tunnel is needed: on a machine on the Atlas access list, run `MONGODB_URI='<the URI from /etc/pitchswipe.env>' npm run db:sync-indexes -- --yes`. For the VM's own MongoDB, go through an SSH tunnel:
 
 ```
 # terminal 1: forward a local port to the VM's MongoDB
