@@ -87,6 +87,8 @@ const deckSchema = new Schema<Shape>({
   status: { type: String, enum: strings(DECK_STATUSES), default: "draft", index: true },
   decidedAt: { type: Date },
   shippedAt: { type: Date },
+  /** Last time the 5-minute watcher read this deck's Flagsmith results (it skips decks with no new swipes since). */
+  watchedAt: { type: Date },
   shippedBy: { type: ObjectId, ref: "User" },
   winnerCardId: { type: ObjectId, ref: "Card" },
   listedInFeed: { type: Boolean, default: false },

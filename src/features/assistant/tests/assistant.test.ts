@@ -9,7 +9,7 @@ import { nextAlertAction } from "../alerts";
 import { alertTexts, emailTexts } from "../copy";
 import { assessDeck } from "../decided";
 import { createResendMailer, defaultMailer, noopMailer, type Mailer, type MailMessage } from "../server/mailer";
-import type { DeckSource, ResultsSource } from "../server/sources";
+import { needsCheck, type DeckSource, type ResultsSource } from "../server/sources";
 import { createMemoryAssistantStore } from "../server/store";
 import { getReview, listAlerts, shipDeck, snoozeAlert, undoDeck, type FlagsmithPort, type ShipDeps } from "../ship";
 import type { AlertRecord, ResultsSnapshot, WatchedDeck } from "../types";
@@ -411,5 +411,24 @@ describe("ship", () => {
       assert.deepEqual(r.value.cards.map((c) => [c.key, c.chancePercent]), [["B", 96], ["A", 3], ["C", 1]]);
       assert.match(r.value.steps[1], /Cards A and C leave the feed\. All 26 waitlist emails stay yours\./);
     }
+  });
+});
+
+describe("watcher quota guard (needsCheck)", () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 10, 29, 8, 0) + min * 60_000);
+  it("skips a deck with no counted swipes", () => {
+    assert.equal(needsCheck(null, null), false);
+    assert.equal(needsCheck(null, at(0)), false);
+  });
+  it("reads a never-checked deck that has swipes", () => {
+    assert.equal(needsCheck(at(0), null), true);
+  });
+  it("keeps reading for 30 minutes after the last swipe, then stops", () => {
+    assert.equal(needsCheck(at(0), at(5)), true);
+    assert.equal(needsCheck(at(0), at(29)), true);
+    assert.equal(needsCheck(at(0), at(31)), false);
+  });
+  it("starts again when a new swipe arrives", () => {
+    assert.equal(needsCheck(at(60), at(31)), true);
   });
 });
