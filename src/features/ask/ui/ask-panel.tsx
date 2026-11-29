@@ -29,6 +29,11 @@ const live = { pathname: "/", chatId: "", mentions: [] as { kind: string; id: st
 function setLiveMentions(list: { kind: string; id: string }[]) {
   live.mentions = list;
 }
+/** HTTP status of the latest request (0 = network error), so a 400 or 401 is never retried. */
+const lastRequest = { status: 200 };
+function setLastStatus(n: number) {
+  lastRequest.status = n;
+}
 const ACTIVE_PREFIX = "ps:ask:active:";
 const newChatId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `c${Date.now()}${Math.random().toString(36).slice(2)}`);
 
@@ -420,13 +425,25 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
     live.pathname = pathname;
   }, [pathname]);
   const resumes = React.useRef(new Map<string, number>());
+  /** The user message already retried once, so a second failure shows the error. */
+  const retriedFor = React.useRef<string | null>(null);
+  const [retrying, setRetrying] = React.useState(false);
 
   // One transport and one chat id for the life of the shell: navigating never resets the conversation.
   const transport = React.useMemo(
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
-        fetch: askFetch as typeof fetch,
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          try {
+            const res = await askFetch(input, init);
+            setLastStatus(res.status);
+            return res;
+          } catch (e) {
+            setLastStatus(0);
+            throw e;
+          }
+        }) as typeof fetch,
         prepareSendMessagesRequest: ({ messages }) => ({
           body: {
             // Earlier tool parts are never replayed (the server drops them), so keep the request small.
@@ -464,6 +481,23 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
     },
   });
   const busy = status === "submitted" || status === "streaming";
+
+  // A request that fails before any assistant content arrived (cold start, transient model error) is retried once,
+  // quietly. 400 and 401 are real answers, never retried. After the second failure the error shows with Try again.
+  React.useEffect(() => {
+    if (!error || status !== "error") {
+      return;
+    }
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== "user" || lastRequest.status === 400 || lastRequest.status === 401) return;
+    if (retriedFor.current === last.id) return;
+    retriedFor.current = last.id;
+    setRetrying(true);
+    setTimeout(() => {
+      setRetrying(false);
+      void regenerate();
+    }, 1500);
+  }, [error, status, messages, regenerate]);
 
   const [page, setPage] = React.useState<AskPageInfo | null>(null);
   const [text, setText] = React.useState("");
@@ -805,10 +839,25 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
             <Skeleton className="h-4 w-[35%] rounded-full" />
           </div>
         )}
-        {view === "chat" && error && (
+        {view === "chat" && retrying && (
+          <p role="status" className="text-xs text-muted-foreground">
+            Retrying…
+          </p>
+        )}
+        {view === "chat" && error && !retrying && (
           <p role="alert" className="rounded-lg bg-muted px-3.5 py-2.5 text-sm text-foreground">
             {uid ? (
-              "Could not answer that. Try again."
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                Could not answer that.
+                <button
+                  type="button"
+                  onClick={() => void regenerate()}
+                  className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <RefreshCw aria-hidden className="size-3" />
+                  Try again
+                </button>
+              </span>
             ) : (
               <>
                 Ask PitchSwipe works with your products and tests.{" "}

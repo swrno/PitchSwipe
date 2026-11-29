@@ -28,29 +28,36 @@ export function TopBar() {
   const crumbs = registered ?? breadcrumbFor(pathname);
   return (
     <header className="sticky top-0 z-20 hidden h-14 items-center justify-between border-b border-border bg-background/80 px-8 backdrop-blur md:flex">
-      <nav aria-label="Breadcrumb" className="min-w-0 text-sm">
+      <nav aria-label="Breadcrumb" className="@container min-w-0 flex-1 pr-4 text-sm">
         {crumbs ? (
-          <ol className="flex items-center gap-1.5">
+          <ol className="flex min-w-0 items-center gap-1.5">
+            {crumbs.length > 1 ? (
+              <li aria-hidden className="flex shrink-0 items-center gap-1.5 text-muted-foreground @2xl:hidden">
+                <span>…</span>
+                <ChevronRight className="size-3.5" />
+              </li>
+            ) : null}
             {crumbs.map((c, i) => {
               const last = i === crumbs.length - 1;
+              const parent = i === crumbs.length - 2;
+              // Earlier crumbs drop first as space shrinks; the parent next; the last crumb always stays.
+              const visibility = last ? "" : parent ? "hidden @md:flex" : "hidden @2xl:flex";
               return (
                 <React.Fragment key={`${i}-${c.label}`}>
-                  {i > 0 ? (
-                    <li aria-hidden className="text-muted-foreground">
-                      <ChevronRight className="size-3.5" />
-                    </li>
-                  ) : null}
-                  <li
-                    aria-current={last ? "page" : undefined}
-                    className={cn("min-w-0 truncate", last ? "font-semibold text-foreground" : "text-muted-foreground")}
-                  >
-                    {!last && c.href ? (
-                      <Link href={c.href} className={cn("rounded-sm hover:text-foreground hover:underline", FOCUS_RING)}>
-                        {c.label}
-                      </Link>
-                    ) : (
-                      c.label
-                    )}
+                  <li className={cn("min-w-0 items-center gap-1.5", last ? "flex" : "flex-none", last ? "" : visibility, !last && "shrink")}>
+                    {i > 0 ? <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" /> : null}
+                    <span
+                      aria-current={last ? "page" : undefined}
+                      className={cn("block min-w-0 truncate", last ? "font-semibold text-foreground" : "max-w-48 text-muted-foreground")}
+                    >
+                      {!last && c.href ? (
+                        <Link href={c.href} className={cn("rounded-sm hover:text-foreground hover:underline", FOCUS_RING)}>
+                          {c.label}
+                        </Link>
+                      ) : (
+                        c.label
+                      )}
+                    </span>
                   </li>
                 </React.Fragment>
               );
@@ -58,7 +65,7 @@ export function TopBar() {
           </ol>
         ) : null}
       </nav>
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         <DecksLeft />
         <ThemeToggle className="size-9 bg-transparent" />
         <TopBarAccount />
@@ -99,7 +106,7 @@ function DecksLeft() {
       href="/settings/plan"
       title={`${fmt(used)} of ${fmt(CURRENT_PLAN.deckAllowance)} tests used on the ${CURRENT_PLAN.name} plan`}
       className={cn(
-        "flex h-9 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
+        "flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-2.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
         FOCUS_RING,
       )}
     >

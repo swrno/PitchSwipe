@@ -4,7 +4,7 @@ import * as React from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Check, Gift, Heart } from "lucide-react";
 import { Button } from "@/shared/ui/button";
-import { claimRewardRequest, founderFirstName, sentenceCase, type Fetcher } from "@/features/claims/ui/client";
+import { claimRewardRequest, founderFirstName, rewardClaimLine, sentenceCase, type Fetcher } from "@/features/claims/ui/client";
 import { haptic } from "@/shared/lib/feel/haptics";
 import type { CardView, SubmitSuccess } from "@/features/swipe/types";
 import { ProductTile } from "@/features/swipe/ui/deck-card";
@@ -39,7 +39,9 @@ export function ClaimCardBack({
 }) {
   const reduce = useReducedMotion();
   const founder = founderFirstName(card.ownerName);
-  const [sheet, setSheet] = React.useState(autoOpen);
+  // A sample test has no founder behind it: no reward, and no email is collected.
+  const example = card.example === true;
+  const [sheet, setSheet] = React.useState(autoOpen && !example);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [claimed, setClaimed] = React.useState(false);
@@ -89,9 +91,13 @@ export function ClaimCardBack({
             aria-hidden
             className="flex size-14 items-center justify-center rounded-full bg-accent text-accent-foreground md:size-16"
           >
-            {claimed ? <Check className="size-7" strokeWidth={3} /> : <Heart className="size-7 fill-current" />}
+            {claimed || example ? <Check className="size-7" strokeWidth={3} /> : <Heart className="size-7 fill-current" />}
           </span>
-          {claimed ? (
+          {example ? (
+            <h2 id="claim-back-title" className="mt-5 text-2xl font-extrabold leading-[1.15] tracking-tight md:text-3xl" lang="en">
+              Example test: there is no reward to claim. Thanks for answering.
+            </h2>
+          ) : claimed ? (
             <>
               <h2 id="claim-back-title" className="mt-5 text-3xl font-extrabold leading-[1.08] tracking-tight md:text-4xl">
                 Reward claimed.
@@ -105,7 +111,7 @@ export function ClaimCardBack({
               <h2 id="claim-back-title" className="mt-5 text-3xl font-extrabold leading-[1.08] tracking-tight md:text-4xl">
                 You said yes.
                 <span className="mt-1 block text-accent" lang={card.lang}>
-                  Claim {card.reward || "your launch reward"}?
+                  {rewardClaimLine(card.reward)}
                 </span>
               </h2>
               <p className="mt-3 text-base text-muted-foreground">
@@ -121,7 +127,11 @@ export function ClaimCardBack({
         </div>
 
         <div className="flex flex-col gap-2">
-          {claimed ? (
+          {example ? (
+            <Button ref={primary} size="lg" className="w-full" onClick={() => onDone(false)}>
+              Next idea
+            </Button>
+          ) : claimed ? (
             <Button ref={primary} size="lg" className="w-full" onClick={() => onDone(true)}>
               Next idea
             </Button>
@@ -142,7 +152,7 @@ export function ClaimCardBack({
         </div>
       </motion.section>
 
-      {sheet ? (
+      {sheet && !example ? (
         <ClaimSheet
           card={card}
           email={email}

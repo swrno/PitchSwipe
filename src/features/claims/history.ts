@@ -40,6 +40,8 @@ export interface HistoryItem {
   counted: boolean;
   valid: boolean;
   claimed: boolean;
+  /** A sample test: the row shows an "Example" badge. */
+  example?: boolean;
   answeredAt: string;
 }
 
@@ -89,6 +91,7 @@ export function toHistoryItem(
     counted: answer.counted,
     valid: answer.valid,
     claimed,
+    example: deck?.example === true ? true : undefined,
     answeredAt: answer.createdAt.toISOString(),
   };
 }

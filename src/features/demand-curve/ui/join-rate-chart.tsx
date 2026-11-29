@@ -16,7 +16,12 @@ export function JoinRateChart({ chart }: { chart: DemandCurveData["lineChart"] }
   const y = (v: number) => PAD.top + plotH * (1 - v / yMax);
   const cx = (i: number) => PAD.left + (plotW / points.length) * (i + 0.5);
   const summary = points.map((p) => `${p.label} ${p.text}`).join(", ");
-  const path = points.map((p, i) => `${i === 0 ? "M" : "L"}${cx(i)},${y(p.rate)}`).join(" ");
+  const hasData = (p: (typeof points)[number]) => p.text !== "—";
+  const path = points
+    .map((p, i) => (hasData(p) ? `${cx(i)},${y(p.rate)}` : null))
+    .filter((s): s is string => s !== null)
+    .map((s, i) => `${i === 0 ? "M" : "L"}${s}`)
+    .join(" ");
 
   return (
     <svg
@@ -33,7 +38,7 @@ export function JoinRateChart({ chart }: { chart: DemandCurveData["lineChart"] }
           </text>
         </g>
       ))}
-      {points.map((p, i) => (
+      {points.map((p, i) => !hasData(p) ? null : (
         <line
           key={`r-${p.key}`}
           x1={cx(i)}
@@ -48,9 +53,10 @@ export function JoinRateChart({ chart }: { chart: DemandCurveData["lineChart"] }
           strokeLinecap="round"
         />
       ))}
-      <path d={path} pathLength={1} className="chart-line" fill="none" stroke="var(--foreground)" strokeWidth={2} strokeLinejoin="round" />
+      {path && <path d={path} pathLength={1} className="chart-line" fill="none" stroke="var(--foreground)" strokeWidth={2} strokeLinejoin="round" />}
       {points.map((p, i) => (
         <g key={p.key}>
+          {hasData(p) && (<>
           <circle className="chart-point" style={order(i)} cx={cx(i)} cy={y(p.rate)} r={5} fill={p.isBest ? "var(--accent)" : "var(--foreground)"} />
           <text
             className="chart-label"
@@ -66,6 +72,7 @@ export function JoinRateChart({ chart }: { chart: DemandCurveData["lineChart"] }
           >
             {p.text}
           </text>
+          </>)}
           <text x={cx(i)} y={H - 10} textAnchor="middle" fontSize={12} fontWeight={600} fill="var(--foreground)">
             {p.label}
           </text>

@@ -12,7 +12,7 @@ import { Button, buttonVariants } from "@/shared/ui/button";
 import { AuthProvider, useAuth } from "@/features/auth/ui/provider";
 import type { Industry } from "@/shared/lib/lists";
 import { fetchNextCard, getSwiperGuid, sendAnswer, type Fetcher } from "@/features/swipe/ui/client";
-import type { CardView, SubmitSuccess } from "@/features/swipe/types";
+import type { CardView, NextCardResponse, SubmitSuccess } from "@/features/swipe/types";
 import { ANSWER_LOCK_MS } from "@/features/swipe/validity";
 import { cn, formatRs } from "@/shared/lib/utils";
 import { BrandMark } from "@/shared/shell/brand-mark";
@@ -30,6 +30,8 @@ import { Skeleton, SkeletonText } from "@/shared/ui/skeleton";
 type Phase = "home" | "loading" | "card" | "saving" | "claim" | "empty";
 
 const SWIPE_DISTANCE = 110;
+/** A prefetched card older than this is dropped (its signed token lives for an hour). */
+const PREFETCH_MAX_AGE_MS = 10 * 60 * 1000;
 
 export interface SwipeExperienceProps {
   /** "feed": home screen first. "link": opens straight on the link deck (`firstSlug`). */
@@ -96,6 +98,8 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
   const [bump, setBump] = React.useState<WalletBump | null>(null);
   // How far the top card is on its way out (0..1): the cards behind it rise as it goes.
   const dragProgress = useMotionValue(0);
+  const answerRowRef = React.useRef<HTMLDivElement>(null);
+  const [stripBottom, setStripBottom] = React.useState<number | null>(null);
   const dismissReceipt = React.useCallback(() => setReceipt(null), []);
 
   // The signed-in swiper's own wallet: re-read when a card is on screen or the home screen shows (after each answer's
@@ -120,19 +124,33 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
   const loadedAs = React.useRef<string | null | undefined>(undefined);
   // A card served on the saved session that the API refused (revoked or expired token): ask again once sign-in settles.
   const retryOnSettle = React.useRef(false);
+  // The next card, fetched ahead while the current one is shown. nextCard records nothing: the exposure
+  // ($flag_exposure) is sent only when an answer is submitted for a shown card, so a prefetch never counts one.
+  const prefetched = React.useRef<{ forCard: string; identity: string | null; at: number; promise: Promise<NextCardResponse> } | null>(null);
+  const shownCardId = React.useRef<string | undefined>(undefined);
   const load = React.useCallback(async () => {
     loadedAs.current = identity;
     const usedEarly = authLoading && !user && identity !== null;
-    setPhase("loading");
     setLoadError(null);
     setAlreadyAnswered(false);
     try {
-      const res = await fetchNextCard(fetcher, {
-        swiperGuid: getSwiperGuid(),
-        firstSlug: pendingLink.current,
-        interests: interests.current,
-        seen: seen.current,
-      });
+      // The next card was fetched while the last one was on screen (same /api/responses/next call, same identity).
+      // Use it when it still fits; if it failed or no longer fits, ask again the normal way.
+      const pre = prefetched.current;
+      prefetched.current = null;
+      let res: NextCardResponse | undefined;
+      if (pre && pre.identity === identity && pre.forCard === shownCardId.current && Date.now() - pre.at < PREFETCH_MAX_AGE_MS) {
+        res = await pre.promise.catch(() => undefined);
+      }
+      if (!res) {
+        setPhase("loading");
+        res = await fetchNextCard(fetcher, {
+          swiperGuid: getSwiperGuid(),
+          firstSlug: pendingLink.current,
+          interests: interests.current,
+          seen: seen.current,
+        });
+      }
       token.current = res.token;
       if (!res.card) {
         pendingLink.current = undefined;
@@ -178,6 +196,24 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
     }
   }, [mode, load, identityReady]);
 
+  React.useEffect(() => {
+    shownCardId.current = card?.cardId;
+  }, [card?.cardId]);
+
+  // While a card is on screen, fetch the one after it. A failure is ignored: load() then fetches normally.
+  React.useEffect(() => {
+    if (phase !== "card" || !card || authLoading) return;
+    if (prefetched.current?.forCard === card.cardId && prefetched.current.identity === identity) return;
+    const promise = fetchNextCard(fetcher, {
+      swiperGuid: getSwiperGuid(),
+      firstSlug: pendingLink.current,
+      interests: interests.current,
+      seen: [...seen.current, card.deckId],
+    });
+    promise.catch(() => undefined);
+    prefetched.current = { forCard: card.cardId, identity, at: Date.now(), promise };
+  }, [phase, card, authLoading, fetcher, identity]);
+
   // The card is on screen: start the dwell clock and the 2 s answer lock.
   React.useEffect(() => {
     if (phase !== "card" || !card) return;
@@ -185,6 +221,25 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
     const timer = window.setTimeout(() => setLocked(false), ANSWER_LOCK_MS);
     return () => window.clearTimeout(timer);
   }, [phase, card]);
+
+  // Keep the strip's bottom edge just above the answer row, wherever the layout puts it.
+  React.useEffect(() => {
+    function place() {
+      const rect = answerRowRef.current?.getBoundingClientRect();
+      // Hidden (the claim back) or not rendered: use the default spot.
+      setStripBottom(rect && rect.height > 0 ? Math.max(0, Math.round(window.innerHeight - rect.top + 8)) : null);
+    }
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" && answerRowRef.current ? new ResizeObserver(place) : null;
+    if (observer && answerRowRef.current) observer.observe(answerRowRef.current);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place);
+      observer?.disconnect();
+    };
+  }, [phase, card?.cardId]);
 
   const answer = React.useCallback(
     async (choice: "positive" | "negative", options?: { claim?: boolean }) => {
@@ -263,11 +318,16 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
 
   function start(chosen: Industry[]) {
     interests.current = chosen;
+    prefetched.current = null;
     void load();
   }
 
+  // The strip sits just above the answer row so it never covers Yes or No (see answerRowRef below).
   const strip = (
-    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar-height)+0.75rem)] z-40 flex justify-center px-3 md:bottom-6 md:pl-[var(--sidebar-width)] md:pr-[var(--chat-width,0px)]">
+    <div
+      style={stripBottom !== null ? { bottom: stripBottom } : undefined}
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar-height)+0.75rem)] z-40 flex justify-center px-3 md:bottom-6 md:pl-[var(--sidebar-width)] md:pr-[var(--chat-width,0px)]"
+    >
       <AnimatePresence>
         {receipt ? (
           <AnswerReceiptStrip key={receipt.id} receipt={receipt} onDismiss={dismissReceipt} onSheetChange={setSheetOpen} />
@@ -372,7 +432,7 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
         <div className="flex items-center gap-3 text-base">
           <ProductTile card={card} className="md:size-11 md:rounded-lg" />
           <span>
-            <span className="font-bold">{card.ownerName ?? "A founder"}</span> wants your honest take on one idea.
+            <span className="font-bold">{card.example ? "A PitchSwipe example" : (card.ownerName ?? "A founder")}</span> wants your honest take on one idea.
           </span>
         </div>
         <h1 style={scriptStyle(card.lang)} className="mt-8 text-4xl xl:text-5xl 2xl:text-6xl">
@@ -446,7 +506,7 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
                 progress={dragProgress}
                 onSwipe={(c) => void answer(c)}
                 // The reward on the card is a yes that goes straight to the claim.
-                onReward={() => void answer("positive", { claim: true })}
+                onReward={card.example ? undefined : () => void answer("positive", { claim: true })}
               />
             ) : (
               <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.12 } }}>
@@ -460,7 +520,7 @@ function Experience({ mode, firstSlug }: SwipeExperienceProps) {
           <Banner card={card} />
         </div>
         {/* Phone: the question and the answer bar stay visible above the tab bar on short screens. */}
-        <div className={cn("sticky bottom-[var(--tabbar-height)] z-20 -mx-4 mt-1 bg-background/95 px-4 pb-0 pt-2 backdrop-blur md:static md:mx-0 md:mt-8 md:bg-transparent md:p-0 md:backdrop-blur-none", claiming && "hidden")}>
+        <div ref={answerRowRef} className={cn("sticky bottom-[var(--tabbar-height)] z-20 -mx-4 mt-1 bg-background/95 px-4 pb-0 pt-2 backdrop-blur md:static md:mx-0 md:mt-8 md:bg-transparent md:p-0 md:backdrop-blur-none", claiming && "hidden")}>
           <p
             className={cn("text-center text-[1.0625rem] font-extrabold leading-tight tracking-tight transition-opacity duration-200 md:hidden", !showing && "opacity-0")}
             style={scriptStyle(card.lang)}
@@ -544,7 +604,7 @@ function DraggableCard({
   /** Written with how far this card is on its way out (0..1), for the stack behind it. */
   progress: MotionValue<number>;
   onSwipe: (answer: "positive" | "negative") => void;
-  onReward: () => void;
+  onReward?: () => void;
   /** AnimatePresence "popLayout" measures the leaving card through this ref. */
   ref?: React.Ref<HTMLDivElement>;
 }) {

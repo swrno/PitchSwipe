@@ -285,6 +285,16 @@ describe("null inference and low n never read as 0%", () => {
     assert.equal(v.kind, "collecting");
     assert.equal(v.chance, null);
   });
+  it("flagsmith panel falls back to the deck's own experiment id and shows Running before Flagsmith reports", () => {
+    const d = sampleDeckData(SAMPLE_HEADLINE_DECK_ID, NOW)!;
+    const p = buildResultsPayload({
+      deck: { ...META, experimentId: "exp_123" }, cards: d.cards, controlKey: d.controlKey, aggregates: d.aggregates,
+      flagsmith: null, claimants: d.claimants, reward: d.reward, targetRoles: d.targetRoles, now: NOW,
+    });
+    assert.equal(p.flagsmith.mode, "flagsmith");
+    assert.equal(p.flagsmith.experimentId, "exp_123");
+    assert.equal(p.flagsmith.status, "Running");
+  });
   it("payload carries the evidence and a progress fraction", () => {
     const d = sampleDeckData(SAMPLE_HEADLINE_DECK_ID, NOW)!;
     const p = buildResultsPayload({

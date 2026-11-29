@@ -10,13 +10,16 @@ import { formatNumber, formatRs, type DemandCurveData, type DemandRow } from "@/
 
 import { VERDICT_LABELS, aheadText, chanceText } from "./labels";
 
+/** Shown instead of a rate, range or revenue until a version has swipers. */
+export const NO_DATA = "—";
+
 const pct = (x: number): number => Math.round(x * 100);
 
 /** Posterior mean of the join rate under the same uniform prior as the 90% range. */
 export const posteriorRate = (joined: number, swipers: number): number => (joined + 1) / (swipers + 2);
 
 function fixRow(row: DemandRow): DemandRow {
-  if (row.swipers === 0) return row;
+  if (row.swipers === 0) return { ...row, joinedText: NO_DATA, revenueText: NO_DATA };
   const rate = posteriorRate(row.joined, row.swipers);
   const joinedPct = pct(rate);
   const revenue = Math.round(row.price * rate * 100);
@@ -48,11 +51,16 @@ export function presentPriceCurve(curve: DemandCurveData): DemandCurveData {
         ? `${chanceText(best.chance)} · ${VERDICT_LABELS.decided}`
         : `${chanceText(best.chance)} · not decided`,
     bestTileLabel: !best ? "Ahead · no sign-ups yet" : isResult ? `Earns the most · ${pct(best.chance)}% chance` : `Ahead · ${pct(best.chance)}% chance`,
+    barChart: {
+      ...curve.barChart,
+      bars: curve.barChart.bars.map((b, i) => (rows[i]?.swipers === 0 ? { ...b, valueText: NO_DATA } : b)),
+    },
     lineChart: {
       ...curve.lineChart,
       points: curve.lineChart.points.map((p, i) => {
         const r = rows[i];
-        if (!r || r.swipers === 0) return p;
+        if (!r) return p;
+        if (r.swipers === 0) return { ...p, text: NO_DATA };
         const rate = posteriorRate(r.joined, r.swipers);
         return { ...p, rate, text: `${pct(rate)}%` };
       }),

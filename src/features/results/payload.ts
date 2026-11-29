@@ -20,7 +20,7 @@ import {
   type ClaimantInput,
 } from "./leaderboard";
 import { buildSwipesByDay, type DailyRow } from "./daily";
-import { notEnoughText } from "./labels";
+import { countText, notEnoughText } from "./labels";
 import { presentPriceCurve } from "./price";
 import { joinRate } from "./rules";
 import { buildSegmentView } from "./segments";
@@ -265,6 +265,7 @@ export function buildEvidence(input: {
     hasInference,
     fraction: Math.max(0, Math.min(1, perCardMin / needed)),
     text: enough ? null : notEnoughText(perCardMin, input.unit),
+    countText: enough ? null : countText(perCardMin, input.unit),
     unit: input.unit,
   };
 }
@@ -288,7 +289,7 @@ function buildFlagsmithPanel(input: PayloadInput): FlagsmithPanelView {
       localReason: deck.localSplitReason,
     };
   }
-  const experimentId = detail?.experimentId ?? flagsmith?.experimentId ?? null;
+  const experimentId = detail?.experimentId ?? flagsmith?.experimentId ?? deck.experimentId ?? null;
   const status = deck.status === "closed" ? "Archived" : detail?.status === "final" ? "Final" : deck.status === "decided" || deck.status === "shipped" ? "Completed" : "Running";
   const variants = detail
     ? detail.variants.map((v) => ({
@@ -355,7 +356,7 @@ export function buildResultsPayload(input: PayloadInput): ResultsPayload {
   } else if (verdict.kind === "none" || verdict.kind === "collecting") {
     verdict = {
       ...verdict,
-      headline: evidence.text ? `${evidence.text}.` : "Not enough data yet: waiting for Flagsmith's numbers.",
+      headline: "Not enough data yet.",
     };
   }
 
