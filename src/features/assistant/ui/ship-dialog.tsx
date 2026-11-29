@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Check, Sparkles, X } from "lucide-react";
 
@@ -30,7 +31,10 @@ export function ShipReviewDialog(props: {
   onChanged?: () => void;
 }) {
   // Mounted only while open, so every opening starts from "loading" with fresh data.
-  return props.open ? <DialogBody deckId={props.deckId} onClose={props.onClose} onChanged={props.onChanged} /> : null;
+  // Portalled to <body>: the Results page renders this inside a movable block, and an ancestor with a transform,
+  // filter or animation turns the fixed overlay into one clipped to that block (the page's cards then cover it).
+  if (!props.open || typeof document === "undefined") return null;
+  return createPortal(<DialogBody deckId={props.deckId} onClose={props.onClose} onChanged={props.onChanged} />, document.body);
 }
 
 function DialogBody({ deckId, onClose, onChanged }: { deckId: string; onClose: () => void; onChanged?: () => void }) {
