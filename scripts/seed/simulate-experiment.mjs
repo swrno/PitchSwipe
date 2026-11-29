@@ -9,12 +9,16 @@
 //
 //   npm run simulate:experiment -- --aa --owner-email you@example.com                A/A check: creates (with --yes) or reuses a test named "A/A check ..."
 //   npm run simulate:experiment -- --aa --owner-email you@example.com --yes          with two identical versions and equal rates; expected result: no winner
+//   ... --aa --owner-email you@example.com --fresh --yes   archives the existing A/A check (through the app, so its Flagsmith experiment is
+//                                                          closed the usual way) and starts a new one
 //
-// How it works: each swiper is a guest with a stable guid ("sim-..."), driven through the SAME server code the real routes use
+// How it works: each swiper is a database-only user (firebaseUid "sim-<guid>", a fake example.com email,
+// role and state from a fixed seeded distribution; never a Firebase account), driven through the SAME server code the real routes use
 // (src/features/swipe/server/service.ts nextCard + submitResponse, src/features/claims/server/service.ts claimReward) with the app's
 // own dependencies. So the variant comes from Flagsmith (local split if Flagsmith is down), and per swiper the order is
-// $flag_exposure, then the answer (answer_positive), then reward_claim for the share that claims. Swipes arrive as personal-link
-// swipes (valid and counted, like a founder sharing their link). Claim emails are fake, on example.com, and never printed.
+// $flag_exposure, then the answer (answer_positive), then reward_claim for the share that claims. They swipe as "u:<user id>" on the
+// test's personal link, counted like any signed-in swiper, and claim with their own email, so Results shows the claims as "joined".
+// Claim emails are fake, on example.com, and never printed.
 // It keeps going until every card has at least 50 counted swipers and Flagsmith reports >= 95% chance to win for one variant,
 // or until --max swipers. It polls the app's own results refresh (Flagsmith allows one refresh per 5 minutes).
 // Re-running continues where it stopped (same guids are skipped). Prints counts and status only: no URI, keys, emails or tokens.
@@ -30,6 +34,7 @@ const argValue = (name) => {
 const has = (name) => process.argv.includes(name);
 const write = has("--yes");
 const aa = has("--aa");
+const fresh = has("--fresh");
 const deckArg = argValue("--deck");
 const ownerEmail = argValue("--owner-email");
 const num = (name, fallback) => {
@@ -55,6 +60,7 @@ function fail(message) {
 const say = (line) => console.log(`simulate:experiment: ${line}`);
 
 if (aa && deckArg) fail("--aa makes or reuses its own test. Do not combine it with --deck.");
+if (fresh && !aa) fail("--fresh only goes with --aa.");
 if (aa && !ownerEmail) fail("--aa needs --owner-email: the account that will own the A/A check.");
 if (!aa && !deckArg) fail("--deck <id or slug> is required. This script never picks a test for you.");
 if (!process.env.MONGODB_URI) fail("MONGODB_URI is not set (needed to read the test, even for a dry run).");
@@ -126,7 +132,17 @@ try {
     const products = await service.listProducts(ownerId);
     const existing = products.find((x) => x.name === AA_NAME);
     const decks = existing ? (await service.listDecks(ownerId)).filter((x) => x.productId === existing.id && x.status === "live") : [];
-    if (decks.length) {
+    if (decks.length && fresh) {
+      if (!write) say(`--fresh: would archive ${decks.length} live A/A check test(s) and create a new one.`);
+      else {
+        for (const old of decks) {
+          const archived = await service.patchDeck(ownerId, old._id, { archived: true });
+          if (!archived.ok) fail(`could not archive the old A/A check ${old._id.slice(-6)}: ${archived.error}`);
+          say(`archived the old A/A check ${old._id.slice(-6)} through the app (its Flagsmith experiment is closed the usual way)`);
+        }
+      }
+    }
+    if (decks.length && !fresh) {
       deckDoc = decks[decks.length - 1];
       say(`A/A check exists: reusing test ${deckDoc._id.slice(-6)}`);
     } else if (!write) {
@@ -172,7 +188,7 @@ try {
   const before = await counted();
   say(`test ${deckId.slice(-6)} (${deckDoc.variable}, ${keys.length} versions: ${keys.join(", ")}), control ${controlKey}, status ${deckDoc.status}${deckDoc.example ? ", marked as an example" : ""}`);
   say(`counted swipers now: ${keys.map((k) => `${k}:${before[k]}`).join(" ")}`);
-  say(`plan: guest swipers "sim-...", up to ${MAX} (batches of ${BATCH}), claim rates ${keys.map((k) => `${k}=${pct(rates[k])}`).join(" ")}, yes rate ${pct(YES_RATE)}${aa ? ", A/A (equal rates, expected: no winner)" : ""}`);
+  say(`plan: simulated users "sim-..." (database only, fake example.com emails), up to ${MAX} (batches of ${BATCH}), claim rates ${keys.map((k) => `${k}=${pct(rates[k])}`).join(" ")}, yes rate ${pct(YES_RATE)}${aa ? ", A/A (equal rates, expected: no winner)" : ""}`);
   say(`order per swiper: $flag_exposure, answer, then reward_claim for the claiming share. Stops at >= ${MIN_PER_CARD} counted per version and >= 95% chance for one version, or at --max. Polls Flagsmith every ${POLL_MS / 1000}s for up to ${WAIT_MS / 60000} min after each batch.`);
   if (!write) {
     say("dry run, nothing written. Add --yes to write.");
@@ -205,6 +221,22 @@ try {
   const swipeDeck = await swipeDeps.store.getDeckById(deckId);
   if (!swipeDeck) fail("the swipe store cannot read that test.");
 
+  // Database-only user per simulated swiper (never Firebase): upserted by its fixed firebaseUid, so a re-run finds the same user.
+  const userIds = new Map();
+  async function ensureUser(profile) {
+    const known = userIds.get(profile.firebaseUid);
+    if (known) return known;
+    const { firebaseUid, name, email, role, state, interests } = profile;
+    const user = await User.findOneAndUpdate(
+      { firebaseUid },
+      { $setOnInsert: { firebaseUid, name, email, emailVerified: true, roles: ["swiper"], role, state, interests, counting: true, qualityScore: 85, checkReasons: [], createdAt: new Date() } },
+      { upsert: true, returnDocument: "after", lean: true },
+    );
+    const id = String(user._id);
+    userIds.set(firebaseUid, id);
+    return id;
+  }
+
   const tally = { processed: 0, already: 0, ok: 0, counted: 0, yes: 0, claimed: 0, claimEvents: 0, answerEvents: 0, skipped: 0, failed: 0 };
   const per = Object.fromEntries(keys.map((k) => [k, { swipers: 0, claims: 0 }]));
   let index = 0;
@@ -220,7 +252,7 @@ try {
         const swiperRandom = rng(hashString(`${SEED}:${deckId}:${i}`));
         try {
           const r = await driveSwiper({
-            svc, swipeDeps, claimsDeps, deck: swipeDeck, guid, rates, yesRate: YES_RATE, random: swiperRandom,
+            svc, swipeDeps, claimsDeps, deck: swipeDeck, guid, ensureUser, rates, yesRate: YES_RATE, random: swiperRandom,
             dwellMs: 2500 + Math.floor(swiperRandom() * 7000), variantOfCard: (id) => byCardId.get(id),
           });
           tally.processed++;

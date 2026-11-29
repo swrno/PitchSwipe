@@ -2,6 +2,8 @@
 
 import { IconLabel } from "@/shared/ui/icon";
 import * as React from "react";
+import { MapPin } from "lucide-react";
+import { plural } from "@/shared/lib/plural";
 
 import { AudienceCard } from "@/features/share/ui/audience-card";
 import { LIMITS } from "@/shared/lib/limits";
@@ -29,6 +31,25 @@ import { WhoSwipedSkeleton } from "@/shared/ui/page-skeletons";
 
 function LocationPanel({ data }: { data: ResultsPayload }) {
   const tab = data.whoSwiped.location;
+  // No state has reached the privacy floor yet: say so plainly instead of an all-grey map and a 0% "Other" bar.
+  if (tab.tiles.length === 0) {
+    const n = tab.overall.swipers;
+    return (
+      <Panel icon="location" title="Location" subtitle="State, approximate from IP">
+        <div className="flex flex-col items-center gap-2 rounded-xl bg-muted px-4 py-8 text-center">
+          <MapPin aria-hidden className="size-6 text-muted-foreground" />
+          <p className="font-semibold text-foreground">
+            {n === 0 ? "No swipers yet." : `No state has ${LIMITS.groupMinSize} swipers yet.`}
+          </p>
+          <p className="max-w-sm text-sm text-muted-foreground">
+            A state appears here once at least {LIMITS.groupMinSize} people from it have swiped, so no one can be singled out.
+            {n > 0 ? ` So far ${plural(n, "swiper")} came from states with fewer than ${LIMITS.groupMinSize} people each, or from where no state could be read.` : ""}
+          </p>
+        </div>
+        <p className="text-sm text-muted-foreground">You never see anyone&apos;s IP.</p>
+      </Panel>
+    );
+  }
   return (
     <Panel icon="location" title="Location" subtitle="State, approximate from IP">
       <p>
