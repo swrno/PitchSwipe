@@ -4,12 +4,13 @@ import { getFirebaseAdminAuth } from "@/shared/lib/firebase/admin";
 
 /** Server only. Thrown for any auth problem; carries the HTTP status to return. */
 export class AuthError extends Error {
-  constructor(
-    message: string,
-    public status: 401 | 503,
-    public code: "unauthenticated" | "not_configured",
-  ) {
+  // Plain fields, not constructor parameter properties, so Node's type stripping can load this file in scripts.
+  status: 401 | 503;
+  code: "unauthenticated" | "not_configured";
+  constructor(message: string, status: 401 | 503, code: "unauthenticated" | "not_configured") {
     super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 
