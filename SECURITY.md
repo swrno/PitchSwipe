@@ -4,9 +4,9 @@ PitchSwipe holds people's accounts, their answers and founders' waitlists, so se
 
 ## Reporting a problem
 
-Please **don't** open a public issue for a security problem. Use GitHub's private reporting instead: go to the
-repository's **Security** tab and choose **Report a vulnerability**. If that button is not there, open an issue that
-only asks a maintainer to contact you, with no details of the problem.
+Please **don't** open a public issue for a security problem. Report it privately: on the repository's **Security**
+tab, choose **Report a vulnerability**. If that button is not there, open an issue that only asks a maintainer to
+contact you, with no details of the problem.
 
 Include what you did, what happened, what you expected, and the page or API route involved. Test only with accounts
 you created yourself. You'll get an answer within a few days.

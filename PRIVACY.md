@@ -12,12 +12,13 @@ regions and a few retention periods are marked "to confirm" and need a legal rev
   PitchSwipe never sees your password.
 - **Your profile:** name, role, state, and optional interests that decide which ideas you see.
 - **Your answers:** which card you saw, yes or no, how long it was on screen, where you came from (the feed or a
-  shared link) and an estimated state. Your IP address is not stored with your answers.
+  shared link) and an estimated state when the host can supply one. Your IP address is not stored with your answers.
 - **Comments and voice notes** are optional. Speech is turned into text by your browser's or phone's own speech
   service. Audio is kept only if you tick "Let the founder play my voice note", and is deleted automatically after a
   set number of days. In the apps no audio is kept at all.
-- **Founders see** totals, charts and individual answers **without your name, email or user id.** They get your
-  email only if you tap to claim the reward on their idea.
+- **Founders and their co-founders see** totals, charts and individual answers **without your name, email or user
+  id.** They get your email only if you tap to claim the reward on their idea.
+- **Ask PitchSwipe chats** are kept for 90 days after the last message.
 - **No ads, no analytics cookies, and your data is not sold.**
 - **No real money moves yet.** Paid cards show what you would earn, but payouts and withdrawals are switched off, and
   PitchSwipe never asks for bank or UPI details.
@@ -26,7 +27,7 @@ regions and a few retention periods are marked "to confirm" and need a legal rev
 
 Firebase Authentication (sign-in), MongoDB (the database), Flagsmith (which version of a card you see, and the
 results), Groq (AI drafting, the Ask PitchSwipe assistant and voice-note translation; never the audio), Resend
-(emails to founders), Microsoft Azure (hosting) and Google Fonts. Each gets only what its job needs; the full notice
+(emails to founders, and co-founder invites), Microsoft Azure (hosting) and Google Fonts. Each gets only what its job needs; the full notice
 says exactly what.
 
 ## Deleting your data

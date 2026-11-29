@@ -108,7 +108,7 @@ blurred). The numbers are that account's real ones, so its new tests show zero s
 - Results per price with likely ranges, who swiped (state, role, interests, only in groups of 10 or more), and
   downloads (PDF report, Excel table, waitlist emails).
 - **Ask PitchSwipe**, an assistant across the whole app: ask about your tests, or have it draft, publish or invite.
-  It shows every action with a Cancel button and waits for you to confirm, and it never ships a winner.
+  Every change it makes shows a Cancel button first and waits for you to confirm, and it never ships a winner.
 - Put the winning text on your real website with a small snippet (the Website tab), and invite co-founders.
 - Share a personal link or a QR code; the feed sends everyone else.
 

@@ -16,7 +16,7 @@ It works in any browser, on a computer or a phone.
 
 ## Get started
 
-1. Click **Open the app**, then **Create a profile**.
+1. On the home page, click **Get started** (or **Sign in**, then **Create a profile**).
 2. Fill in **Full name**, **Email**, a **Password** (6 characters or more), your **State** and **What do you do?**.
    Pick the industries under **Show me ideas for** if you like (optional): you'll see ideas from those first.
 3. Tick the box to accept the terms and privacy notice, then click **Continue**.
@@ -62,8 +62,8 @@ example: *"A voice ledger for kirana shop owners. They speak each sale and it is
   never invents prices or numbers, and you can change everything before anything goes live.
 - **Skip, fill it in myself** opens an empty form instead.
 
-Then choose whether this test is for one of your existing products (**Add this test to ...**) or a new one
-(**Create a new product from this idea**), and click **Continue**.
+If you used **Generate with AI**, choose whether this test is for one of your existing products (**Add this test
+to ...**) or a new one (**Create a new product from this idea**), and click **Continue**.
 
 ![New test, step 1](images/screens/5-new-test.jpg)
 
@@ -99,8 +99,8 @@ Once published, the cards are locked, so every swiper sees exactly what you test
 Your test appears in the swipe feed automatically. To get answers faster, open the test's **Share** tab:
 
 - **Copy** your personal link, or share it on **WhatsApp** or **LinkedIn**, or show the **QR code**.
-- People who open your link don't need an account. Their answers are marked **Your link (not verified)** so you
-  can tell them apart from the feed.
+- People who open your link don't need an account. In your results their answers show as **Your link**, separate
+  from the feed.
 
 ### 5. Read the results
 
@@ -111,14 +111,17 @@ Open your test from **Overview** or **Products**. The **Results** tab shows Flag
 | **Not enough data yet** | Fewer than 50 people per version so far. Keep sharing. |
 | **Leading, not decided yet** | One version is ahead, but it isn't sure enough yet. |
 | **Too close to call** | The versions are doing about the same. |
-| **Winner found** | One version has at least a 95% chance of being best, with at least 50 people per version. |
+| **Winner found** | A new version (B, C or D) has at least a 95% chance to beat version A, with at least 50 people on every version. If A stays best, there is no new winner to ship. |
 
-The winner is the version that gets the most people to **claim your reward** (join your waitlist). The other tabs:
+The winner is the version that gets the most people to **claim your reward** (join your waitlist). The other tabs,
+and the **Download** button:
 
 - **Audience & who swiped**: who answered, by role, state and interests (only in groups big enough to stay
   anonymous).
 - **Waitlist users**: the emails of people who claimed your reward. **Copy all emails** to contact them.
-- **Download**: a PDF report, an Excel table, the waitlist emails (CSV), all answers (CSV) or everything as a zip.
+- **Share**: your link, WhatsApp and LinkedIn sharing, and a QR code (see step 4).
+- The **Download** button: a PDF report, an Excel table, the waitlist emails (CSV), all answers (CSV) or everything
+  as a zip.
 
 Answers given in under 2 seconds don't count, so people who didn't read the card can't skew your results.
 
@@ -145,21 +148,23 @@ Open your product, then the **Website** tab:
    headline. The page shows the exact line to copy for each test.
 4. **Check the connection**: when it says **Snippet seen**, you're done.
 
-From then on, when you ship a winner, your site shows the winning text within seconds, with no deploy. This works
+From then on, when you ship a winner, your site shows the winning text with no deploy: on the next page load, or
+within about 30 seconds on pages that are already open. This works
 for text tests: headline, description, reward and price.
 
 ### Work with co-founders
 
-Open your product, then **Settings**, then **Co-founders**. Type their email and click **Invite**, or **Copy invite
-link**. They sign in with that same email (verified) and click **Join as a co-founder**. Co-founders can build and
-publish tests; only you manage the team. An invite works once and expires after 14 days.
+Open your product, then **Settings**, then **Co-founders**. Type their email and click **Invite**. (If the email
+doesn't arrive, use **Copy invite link** on their row and send it yourself.) They sign in with that same email,
+verified, and click **Accept invite**. Co-founders work on the product's tests with you, including results and
+waitlist emails; only you manage the team and edit the product. An invite works once and expires after 14 days.
 
 ---
 
 ## Swipe on ideas
 
 1. Click **Swipe** in the menu.
-2. Under **Show me ideas for**, tap the categories you care about (or leave them all on).
+2. Under **Show me ideas for**, tap the categories you care about (or pick none to see every category).
 3. Click **Start swiping**.
 
 ![The Swipe page](images/screens/7-swipe.jpg)
@@ -180,7 +185,8 @@ from PitchSwipe.
 ### Claim a reward
 
 Like an idea? Tap its reward button (for example **Get first access if this gets built**), or say Yes and then
-**Claim**. Your verified email goes to **that founder only**, so they can tell you when it launches. Nothing is
+**Claim**. Your verified email goes to **that founder and their co-founders only**, so they can tell you when it
+launches. Nothing is
 shared unless you tap.
 
 ### Leave a comment or a voice note
@@ -212,8 +218,8 @@ Click **Ask PitchSwipe** at the bottom right (or press **Ctrl+K**, **Cmd+K** on 
 - *"Switch to the Midnight theme"*
 
 Type **@** to mention one of your tests. Ask PitchSwipe can also create products, save drafts, publish tests and
-invite co-founders, but **it always shows you what it's about to do, with a Cancel button, and waits for you to
-confirm.** It never ships a winner. It can be wrong, so check what matters. Chats are kept for 90 days.
+invite co-founders, but **for every change it shows you what it's about to do, with a Cancel button, and waits for
+you to confirm.** (Opening a page, a download or a new theme happens straight away.) It never ships a winner. It can be wrong, so check what matters. Chats are kept for 90 days.
 
 ![Ask PitchSwipe](images/screens/6-ask.jpg)
 
@@ -246,7 +252,8 @@ Open **Settings** (or your account menu at the top right):
 **My test says "Not enough data yet".** Each version needs at least 50 people. Share your link from the **Share**
 tab to get there faster.
 
-**Ship winner is greyed out.** It turns on only when Flagsmith is at least 95% sure that one version is best.
+**Ship winner is greyed out.** It turns on only when Flagsmith gives a new version at least a 95% chance to beat
+version A, with at least 50 people on every version.
 
 **The Yes and No buttons don't work.** Wait 2 seconds: they unlock once you've had time to read the card.
 
