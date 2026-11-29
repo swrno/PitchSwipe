@@ -338,6 +338,26 @@ describe("price point estimates sit inside their own range", () => {
     assert.match(c.headline, /is ahead \(\d+%, not decided\)\.$/);
     assert.doesNotMatch(c.headline, /earns the most/);
   });
+  it("charts agree with the table and fit their axis (Mess Menu Daily price test numbers)", async () => {
+    const { shapeDemandCurve } = await import("@/features/demand-curve");
+    const { presentPriceCurve } = await import("../price");
+    const c = presentPriceCurve(
+      shapeDemandCurve({
+        arms: [
+          { key: "A", price: 99, swipers: 25, saidYes: 11, joined: 2 },
+          { key: "B", price: 199, swipers: 27, saidYes: 21, joined: 3 },
+          { key: "C", price: 299, swipers: 16, saidYes: 8, joined: 3 },
+        ],
+      }),
+    );
+    c.barChart.bars.forEach((b, i) => {
+      assert.equal(b.value, c.rows[i].revenue, "bar value = table revenue");
+      assert.ok(c.rows[i].revenueText.startsWith(b.valueText), `${b.valueText} vs ${c.rows[i].revenueText}`);
+    });
+    assert.equal(c.barChart.yMax, Math.max(...c.rows.map((r) => r.revenue)));
+    for (const p of c.lineChart.points) assert.ok(p.rate <= c.lineChart.yMax && p.high <= c.lineChart.yMax, `${p.label} fits`);
+    assert.equal(c.lineChart.ticks.at(-1), c.lineChart.yMax);
+  });
   it("headline-test claim ranges contain the claim rate", () => {
     const p = samplePayload();
     for (const r of p.leaderboard.everyone) {
