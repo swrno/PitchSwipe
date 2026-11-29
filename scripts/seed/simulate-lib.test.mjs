@@ -4,12 +4,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { decideSwiper, defaultRates, driveSwiper, parseRates, rng, simEmail, simGuid, stopStatus, withFlagsmithRetry } from "./simulate-lib.mjs";
+import { decideSwiper, defaultRates, driveSwiper, parseRates, rng, simEmail, simGuid, simProfile, stopStatus, withFlagsmithRetry } from "./simulate-lib.mjs";
 import { examplesPlan, exampleName, MAX_EXAMPLES } from "./example-plan.mjs";
 import { FEED_VARIABLES, IDEAS, deckInput, productInput } from "./feed-ideas.mjs";
 import { validateDeck } from "../../src/features/decks/validate.ts";
 import { validateProduct } from "../../src/features/decks/product.ts";
-import { isValidGuid, guestKey } from "../../src/features/swipe/identity.ts";
+import { aggregateSwipes, toSwipeRows } from "../../src/features/results/aggregate.ts";
+import { ROLES, STATES } from "../../src/shared/lib/lists.ts";
+import { isValidGuid, guestKey, parseUserKey } from "../../src/features/swipe/identity.ts";
 import { nextCard, submitResponse } from "../../src/features/swipe/server/service.ts";
 import { claimReward } from "../../src/features/claims/server/service.ts";
 import { createMemorySwipeStore } from "../../src/features/swipe/server/store-memory.ts";
@@ -94,7 +96,16 @@ function world() {
     async trackRewardClaim() { events.push("reward_claim"); },
   };
   const byCard = new Map(deck.cards.map((c) => [c.id, c.variantKey]));
-  return { deck, store, swipeDeps, claimsDeps, events, byCard };
+  // A database-only user per profile (the script upserts in MongoDB): same firebaseUid, same id.
+  const users = new Map();
+  const ensureUser = async (p) => {
+    if (!users.has(p.firebaseUid)) users.set(p.firebaseUid, { id: (users.size + 1).toString(16).padStart(24, "a"), email: p.email });
+    return users.get(p.firebaseUid).id;
+  };
+  const claimEmails = [];
+  const saveClaim = claimsStore.saveClaim;
+  claimsStore.saveClaim = async (input) => { claimEmails.push(input.email); return saveClaim(input); };
+  return { users, ensureUser, claimEmails, deck, store, swipeDeps, claimsDeps, events, byCard };
 }
 const svc = { nextCard, submitResponse, claimReward };
 
@@ -102,13 +113,16 @@ test("driver: a claiming swiper sends exposure, then the answer, then reward_cla
   const w = world();
   const guid = simGuid(w.deck.id, 1);
   const rates = { A: 1, B: 1, C: 1 }; // everyone claims
-  const r = await driveSwiper({ svc, swipeDeps: w.swipeDeps, claimsDeps: w.claimsDeps, deck: w.deck, guid, rates, yesRate: 1, random: rng(1), dwellMs: 3000, variantOfCard: (id) => w.byCard.get(id) });
+  const r = await driveSwiper({ svc, swipeDeps: w.swipeDeps, claimsDeps: w.claimsDeps, deck: w.deck, guid, ensureUser: w.ensureUser, rates, yesRate: 1, random: rng(1), dwellMs: 3000, variantOfCard: (id) => w.byCard.get(id) });
   assert.equal(r.status, "ok");
   assert.ok(r.counted && r.yes && r.claimed && r.claimSent);
   assert.deepEqual(w.events.filter((e) => e !== "assign"), ["$flag_exposure", "answer_positive", "reward_claim"]);
   const saved = [...w.store.responses()];
   assert.equal(saved.length, 1);
-  assert.equal(saved[0].swiperKey, `g:${guid}`);
+  assert.match(saved[0].swiperKey, /^u:[0-9a-f]{24}$/, "a database user, not a guest");
+  assert.equal(saved[0].swiperKey, `u:${w.users.get(`sim-${guid}`).id}`);
+  assert.equal(saved[0].region, simProfile(guid).state);
+  assert.equal(saved[0].role, simProfile(guid).role);
   assert.equal(saved[0].source, "link");
   assert.equal(saved[0].counted, true);
   assert.equal(saved[0].valid, true);
@@ -118,7 +132,7 @@ test("driver: a claiming swiper sends exposure, then the answer, then reward_cla
 test("driver: a no sends the exposure only; no claim without a yes; a repeat guid is skipped", async () => {
   const w = world();
   const guid = simGuid(w.deck.id, 2);
-  const common = { svc, swipeDeps: w.swipeDeps, claimsDeps: w.claimsDeps, deck: w.deck, guid, yesRate: 0.5, dwellMs: 4000, variantOfCard: (id) => w.byCard.get(id) };
+  const common = { svc, swipeDeps: w.swipeDeps, claimsDeps: w.claimsDeps, deck: w.deck, guid, ensureUser: w.ensureUser, yesRate: 0.5, dwellMs: 4000, variantOfCard: (id) => w.byCard.get(id) };
   const r = await driveSwiper({ ...common, rates: { A: 0, B: 0, C: 0 }, random: () => 0.99 });
   assert.equal(r.status, "ok");
   assert.equal(r.yes, false);
@@ -130,7 +144,7 @@ test("driver: a no sends the exposure only; no claim without a yes; a repeat gui
 
 test("driver: a card the swiper answers in under 2 s is not counted and never claims", async () => {
   const w = world();
-  const r = await driveSwiper({ svc, swipeDeps: w.swipeDeps, claimsDeps: w.claimsDeps, deck: w.deck, guid: simGuid(w.deck.id, 3), rates: { A: 1, B: 1, C: 1 }, yesRate: 1, random: () => 0, dwellMs: 1000, variantOfCard: (id) => w.byCard.get(id) });
+  const r = await driveSwiper({ svc, swipeDeps: w.swipeDeps, claimsDeps: w.claimsDeps, deck: w.deck, guid: simGuid(w.deck.id, 3), ensureUser: w.ensureUser, rates: { A: 1, B: 1, C: 1 }, yesRate: 1, random: () => 0, dwellMs: 1000, variantOfCard: (id) => w.byCard.get(id) });
   assert.equal(r.counted, false);
   assert.equal(r.claimed, false);
   assert.ok(!w.events.includes("reward_claim") && !w.events.includes("$flag_exposure"));
@@ -164,4 +178,41 @@ test("the A/A test's two versions look identical but pass the publish check", ()
   input.cards = [{ variantKey: "A", value: text }, { variantKey: "B", value: text.replace(" ", "  ") }];
   assert.ok(validateDeck(input, "publish").ok);
   assert.equal(input.cards[0].value.replace(/\s+/g, " "), input.cards[1].value.replace(/\s+/g, " "), "same words once whitespace collapses");
+});
+
+test("sim users: stable, database-only profiles with a valid role and state, fake email", () => {
+  const g = simGuid("65f000000000000000000001", 4);
+  assert.deepEqual(simProfile(g), simProfile(g));
+  const p = simProfile(g);
+  assert.equal(p.firebaseUid, `sim-${g}`);
+  assert.match(p.email, /@example\.com$/);
+  assert.ok(ROLES.includes(p.role) && STATES.includes(p.state));
+  const states = new Set(Array.from({ length: 60 }, (_, i) => simProfile(simGuid("d", i)).state));
+  assert.ok(states.size >= 4, "a spread of states for the Location card");
+});
+
+test("results: simulated claims count as joined (swiper email = claim email), and a re-run adds nothing", async () => {
+  const w = world();
+  const run = (i) => driveSwiper({ svc, swipeDeps: w.swipeDeps, claimsDeps: w.claimsDeps, deck: w.deck, guid: simGuid(w.deck.id, i), ensureUser: w.ensureUser, rates: { A: 0.5, B: 0.5, C: 0.5 }, yesRate: 0.8, random: rng(1000 + i), dwellMs: 3000, variantOfCard: (id) => w.byCard.get(id) });
+  const first = [];
+  for (let i = 0; i < 60; i++) first.push(await run(i));
+  const claimed = first.filter((r) => r.claimed).length;
+  assert.ok(claimed > 10);
+  assert.deepEqual((await run(0)).status, "already");
+  assert.equal(w.users.size, 60, "same guid, same user");
+
+  // The same join rule as src/features/results/server/load.ts: a swipe is "joined" when its swiper's account email is a claim email.
+  const emailById = new Map([...w.users.values()].map((u) => [u.id, u.email]));
+  const claimSet = new Set(w.claimEmails.map((e) => e.toLowerCase()));
+  const cardKeys = w.deck.cards.map((c) => c.variantKey);
+  const keyOf = new Map(w.deck.cards.map((c) => [c.id, c.variantKey]));
+  const rows = [...w.store.responses()].filter((r) => r.counted && r.valid).map((r) => ({
+    cardKey: keyOf.get(r.cardId), source: r.source, isTargetUser: r.isTargetUser, answer: r.answer, region: r.region, interests: [],
+    joined: claimSet.has(emailById.get(parseUserKey(r.swiperKey)).toLowerCase()), valid: r.valid, counted: r.counted,
+  }));
+  const agg = aggregateSwipes(toSwipeRows(rows), cardKeys);
+  assert.equal(agg.total.swipers, 60);
+  assert.equal(agg.total.joined, claimed, "every simulated claim shows as joined");
+  assert.ok(agg.location.length >= 3, "Location card has states to show");
+  assert.ok(agg.target.length >= 1);
 });

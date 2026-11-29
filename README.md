@@ -49,10 +49,12 @@ on their real site, no deploy needed.
 ### Try it
 
 - **Try as guest:** the swiper sign-in gate has a "Try as guest" entry, so a judge can swipe without making an account.
-- **Simulated traffic:** `scripts/seed/simulate-experiment.mjs` sends simulated swipers through an experiment; run it
-  with `--aa` for an A/A test, where every card says the same thing and no winner should be found. Run it against a
-  test environment, never production, and read the script's header for its flags. (Commands to run; this README
-  makes no claim about their results.)
+- **Simulated traffic:** `npm run simulate:experiment -- --deck <id or slug>` sends simulated swipers through one test you
+  choose, for a clearly labelled demo test. It writes fake swipers marked `sim-` (database-only users with `example.com`
+  emails, never Firebase accounts), so their answers, claims and Flagsmith events show up in Results like real ones. It is a
+  dry run until you add `--yes`. With `--aa` it makes (or, with `--fresh`, restarts) an unlisted "A/A check" test whose two
+  versions are identical, where no winner should be found. Read the script's header for its flags. (Commands to run; this
+  README makes no claim about their results.)
 - **Live smoke test of the Flagsmith code path:** `node --env-file=.env.local --import ./scripts/register-ts.mjs scripts/flagsmith-lifecycle.mjs --yes --traffic 12`
 
 ## Download
