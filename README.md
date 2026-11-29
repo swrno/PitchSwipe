@@ -15,6 +15,8 @@ a little for every honest answer.
 [![Deploy](https://img.shields.io/github/actions/workflow/status/swrno/PitchSwipe/deploy.yml?branch=main&style=flat-square&label=deploy&labelColor=c8f35e&color=111111)](https://github.com/swrno/PitchSwipe/actions/workflows/deploy.yml)
 [![Android 7.0 or newer](https://img.shields.io/badge/Android-7.0%2B-111111?style=flat-square&labelColor=c8f35e)](#download)
 
+**New here? Read [How to use PitchSwipe](docs/HOW-TO-USE.md)**: a step-by-step guide for founders and swipers.
+
 ## How we use Flagsmith
 
 > **Not the same project as the other GitHub repo named PitchSwipe.** That one is a ByteBank hackathon winner. This
@@ -48,7 +50,8 @@ on their real site, no deploy needed.
 
 ### Try it
 
-- **Try as guest:** the swiper sign-in gate has a "Try as guest" entry, so a judge can swipe without making an account.
+- **Try as guest:** the Swipe page has a "Try as guest" entry, so a judge can swipe without making an account. Guest
+  swipes are not counted or paid.
 - **Simulated traffic:** `npm run simulate:experiment -- --deck <id or slug>` sends simulated swipers through one test you
   choose, for a clearly labelled demo test. It writes fake swipers marked `sim-` (database-only users with `example.com`
   emails, never Firebase accounts), so their answers, claims and Flagsmith events show up in Results like real ones. It is a
@@ -75,16 +78,19 @@ then, use the web app on iPhone.
 
 ## Screenshots
 
-<p>
-  <img src="docs/images/screens/1-landing.png" width="32%" alt="The landing page in the dark theme: the PitchSwipe logo, a theme switch and an Open the app button; a black tag pill reading Experiments run on Flagsmith; the headline Test your pitch. Then build. with a lime marker under Then build.; the lead text; a lime Test an idea button with a round arrow and an outlined Swipe on ideas button; below, the top of an example pitch card with the character peeking over it.">
-  <img src="docs/images/screens/2-swipe-home.png" width="32%" alt="Swipe home: the headline Swipe on new ideas. Get paid for it.; a lime tile with a black Rs 0.25 per paid card pill, the question Ready for the next idea?, category chips and a black Start swiping button; below, lilac and blue tiles for Earned today and Valid swipes today.">
-  <img src="docs/images/screens/3-card.png" width="32%" alt="A pitch card for Voice Khata: the headline Speak your sales. The ledger writes itself., a description, three product screen previews, the price Rs 299 per month and a Get 3 months free at launch button; below, a Paid card note, the question Would you pay Rs 299 a month for this? and round No and Yes buttons."><br>
-  <img src="docs/images/screens/4-wallet.png" width="32%" alt="The wallet: a lime balance tile reading Rs 46.75, a winking card character, a progress bar to the Rs 100 withdrawal minimum and a disabled Withdraw button; below, the history of swipes with what each one earned.">
-  <img src="docs/images/screens/5-decks.png" width="32%" alt="My decks: a yellow Test decided alert saying Voice Khata headline test: B has a 96% chance of being best, with Review and ship and Later buttons; filter pills; and a product card for Voice Khata listing its decks with statuses like Ready to ship, Won and Leading 88% sure.">
-  <img src="docs/images/screens/6-results.png" width="32%" alt="Results for a price test: the headline Rs 199 earns the most., an 88% chance, not decided yet pill, lilac, blue and yellow tiles for swipers, said yes and joined waitlist, and a chart of who joined at each price with likely ranges.">
-</p>
+The redesigned app, taken from the live site on 29 Nov 2026 in a team member's account (the account name is
+blurred). The numbers are that account's real ones, so its new tests show zero swipers so far.
 
-The screenshots were taken from a test account.
+| | |
+|---|---|
+| <img src="docs/images/screens/1-landing.jpg" alt="The landing page in the dark theme: the PitchSwipe logo with For founders, For swipers and Pricing links and an Open the app button; a pill reading Experiments run on Flagsmith; the headline Your winning headline goes live on your real site; Test an idea and Swipe on ideas buttons; on the right, an example Voice Khata pitch card with No and Yes buttons and the card character peeking over it."> | <img src="docs/images/screens/2-overview.jpg" alt="Overview: a sidebar with Overview, Products, Swipe, History, Earnings marked Coming soon, Settings and a New test button; tiles for 3 live tests, 0 swipers, 0 joined waitlist and 996 of 1,000 tests left; a list of live tests and a list of products; an Ask PitchSwipe button in the corner."> |
+| **Landing page:** what PitchSwipe does, for founders and swipers. | **Overview:** your live tests and products at a glance. |
+| <img src="docs/images/screens/3-product.jpg" alt="The Tiffin Sunday product page with Overview, Tests, Website and Settings tabs, a Download button, tiles for tests live, swipers, said yes and joined waitlist, and Tests at a glance listing a live Headline test, a live Price test and a Headline draft."> | <img src="docs/images/screens/4-test-results.jpg" alt="A headline test's Results tab: the hypothesis B or C gets more reward claims than A; the verdict Not enough data yet; a bar for 0 of 50 swipers per card; tiles for Headline A, B and C with likely ranges; a disabled Ship winner button; tabs for Audience and who swiped, Waitlist users and Share."> |
+| **Product:** every test for one idea, and the Website tab that connects your real site. | **Test results:** Flagsmith's verdict; Ship winner unlocks once a version has won. |
+| <img src="docs/images/screens/5-new-test.jpg" alt="New test, step 1 of 3, Describe your idea: a large text box with an example idea, a Generate with AI button, a Skip, fill it in myself link, and the note AI never invents prices or numbers."> | <img src="docs/images/screens/6-ask.jpg" alt="The Ask PitchSwipe panel open beside the New test page: the question Which of my tests is closest to a winner, and what should I test next for KisanCall?; the assistant looked up the tests and checked the verdict, shows the live KisanCall Language test, says none has a winner yet and suggests a price or headline test; suggestion buttons and a message box."> |
+| **New test:** describe the idea; AI drafts the card and you edit it. | **Ask PitchSwipe:** ask about your tests in plain words. |
+| <img src="docs/images/screens/7-swipe.jpg" alt="The Swipe page: category chips such as Retail, Finance, Food and Healthcare, a lime Start swiping button with the note Yes and no pay the same. Answer honestly., and tiles for Earned today, Valid swipes today and Wallet balance, all zero."> | <img src="docs/images/screens/8-card.jpg" alt="A swipe card labelled Example for Train Seat Alert: the headline Know the moment your ticket confirms, a description, Made for Student and Salaried, Rs 59 per ticket and a Get first access if this gets built button; on the left the question Would you pay for this?; round No and Yes buttons below the card."> |
+| **Swipe:** pick categories and start. | **A card:** read it and answer Yes or No. |
 
 ## Features
 
@@ -92,34 +98,37 @@ The screenshots were taken from a test account.
 
 - Test one thing at a time: headline, description, launch reward, price, product UI, logo or language.
   Everything else stays locked and identical on every card, so you know what made the difference.
-- Write 2 or 3 versions yourself, or draft them with AI (Claude). Code checks every draft: drafted copy may not
+- Write 2 or 3 versions (up to 4 prices) yourself, or draft them with AI (Groq today, or Claude). Code checks every draft: drafted copy may not
   invent figures, and translations must keep every figure unchanged.
 - Each swiper sees exactly one version, assigned at random, so there is no order bias.
 - People who like a version claim your launch reward with their email and join your waitlist. The version that
   earns the most claims wins.
 - A winner is called only with at least 50 people per card and a 95% chance to beat the control, and nothing
   ships until you approve it.
-- Results per price with likely ranges, who swiped (state, role, interests, only in groups of 10 or more), an
-  assistant you can ask about your results, and insights across all your decks.
+- Results per price with likely ranges, who swiped (state, role, interests, only in groups of 10 or more), and
+  downloads (PDF report, Excel table, waitlist emails).
+- **Ask PitchSwipe**, an assistant across the whole app: ask about your tests, or have it draft, publish or invite.
+  It shows every action with a Cancel button and waits for you to confirm, and it never ships a winner.
+- Put the winning text on your real website with a small snippet (the Website tab), and invite co-founders.
 - Share a personal link or a QR code; the feed sends everyone else.
 
 ### For swipers
 
 - See new ideas before they launch. Read a card, answer one question, and claim early rewards from founders you
   like.
-- Paid cards are clearly marked: Rs 0.25 for every valid swipe, meaning you read the card for at least 2
-  seconds. A yes and a no pay the same, so the only thing that pays is honesty. Payouts are not live yet, so earnings are shown for
-  now: no real money moves yet.
-- A short practice round and simple quality checks keep the answers honest. A low score never locks you out; it
-  only stops your swipes counting until it recovers.
+- Paid cards are marked as paid: Rs 0.25 for every valid swipe, meaning you read the card for at least 2 seconds.
+  A yes and a no pay the same, so the only thing that pays is honesty. No test has a paid budget yet, so every card
+  is unpaid for now, and payouts are not live: no real money moves.
+- An optional practice round and quality check (off by default; `NEXT_PUBLIC_QUALITY_CHECK=on` turns it on) can
+  stop careless swipes from counting. A low score never locks you out.
 - Swipe the card with your thumb or tap the buttons, with haptics on supported phones.
 - Leave a comment by typing, or say it out loud in English or one of ten Indian languages (Chrome, Edge or
   Safari, or the Android app). Your browser, or in the app your phone's own speech service, turns speech into text,
-  and Claude translates it to English for the founder. You check both before sending.
+  and AI (Groq today) translates it to English for the founder. You check both before sending.
 
 ### The app
 
-- Dark and light themes, chosen on the device and remembered.
+- Light and dark mode, 12 colour themes and custom colours, saved on the device.
 - Works as a website, an installable web app, and an Android app.
 - Email and password sign-in (Firebase Authentication) with email verification and password reset. Delete your
   account and your data from Profile at any time.
@@ -144,9 +153,10 @@ accounts and a real database.
 
 ### Known limitations
 
-- Payouts are not live yet. Withdrawals to UPI and paid plans are shown but not available.
+- Payouts are not live yet: the wallet shows "Withdraw: coming soon", and paid plans are marked coming soon.
 - Without Flagsmith keys, versions are assigned by the app itself rather than by a Flagsmith experiment.
-- AI drafting and the English translation of voice notes need a Claude API key; email needs a Resend key.
+- AI drafting, Ask PitchSwipe and the English translation of voice notes need an AI key (Groq, or Anthropic for
+  Claude); email needs a Resend key.
   Without a key, that feature says so (a voice note asks the swiper to type the English) and the rest of the app
   works.
 - The Android app is a debug build that opens the live site. A release-signed build for the Play Store is not
@@ -173,7 +183,8 @@ accounts and a real database.
   on the VM itself until 28 Nov 2026).
 - **Experiments:** Flagsmith decides the winner: at least 50 identities per card, a 95% chance, and no
   sample-ratio mismatch.
-- **AI:** Claude through the official Anthropic SDK for drafting, the results assistant and insight wording.
+- **AI:** the AI SDK with Groq today (`openai/gpt-oss-120b`, falling back to `openai/gpt-oss-20b`), or Anthropic's
+  Claude, for drafting, Ask PitchSwipe, insight wording and voice-note translation.
   Every number in AI text comes from code and is checked against the source data.
 - **Mobile:** a Capacitor 8 shell for Android and iOS that loads the live site, with native haptics and
   edge-to-edge status bars.
@@ -192,9 +203,9 @@ The Next.js app lives at the repository root; everything else sits in a few top-
 docs/         architecture, deploy and handover notes; spec/ (product spec, build plan), designs/, marketing/, releases/, images/ (README screenshots)
 infra/        server setup: vm/ holds the nginx, systemd, cron, sudoers, release-activate and backup-export files for the Azure VM
 mobile/       Capacitor shell: android/ and ios/ native projects, www/ offline fallback page
-public/       static files served by the app (icons, service worker, offline page)
+public/       static files served by the app (icons, service worker, offline page, third-party notices)
 scripts/      test runner, seed data, index sync, service doctor, Flagsmith lifecycle check, icon tools
-src/          the app: app/ routes and API, components/, lib/ (domain logic; lib/ai/engine is the AI rules engine), models/, types/, fixtures/
+src/          the app: app/ (routes and API), features/ (one folder per feature), shared/ (UI, shell, lib; shared/lib/ai is the AI layer), models/, types/
 ```
 
 ## Build from source
@@ -240,4 +251,16 @@ Simulator build and the unsigned iOS device build. Release notes are in [docs/re
 
 ## Licence
 
-No licence has been chosen yet, so all rights are reserved by the authors.
+The source code is under the **[PolyForm Noncommercial License 1.0.0](LICENSE.md)**: you may use, change and share
+it for any noncommercial purpose, such as study, research, a hobby project, or a charity, school or government body.
+Commercial use needs written permission from the PitchSwipe team.
+
+- **Name and logo:** "PitchSwipe", the card character and the app icon are not covered by the licence. See
+  [TRADEMARKS.md](TRADEMARKS.md).
+- **Open-source parts:** PitchSwipe is built on open-source packages, each under its own licence. They are listed in
+  [`public/third-party-notices.txt`](public/third-party-notices.txt), also served by the site at
+  `/third-party-notices.txt`. Regenerate it with `npm run notices` after changing dependencies.
+- **Security problems:** report them privately, as described in [SECURITY.md](SECURITY.md).
+- **Privacy:** a summary is in [PRIVACY.md](PRIVACY.md); the full notice is the app's
+  [privacy page](https://noor-api.centralindia.cloudapp.azure.com/privacy).
+- **Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md), including the contribution terms.
