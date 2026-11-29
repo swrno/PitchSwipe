@@ -78,8 +78,6 @@ then, use the web app on iPhone.
 
 ## Screenshots
 
-The redesigned app, taken from the live site on 29 Nov 2026 in a team member's account (the account name is
-blurred). The numbers are that account's real ones, so its new tests show zero swipers so far.
 
 | | |
 |---|---|
