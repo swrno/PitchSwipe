@@ -136,7 +136,10 @@ try {
   const ownerId = String(owner._id);
   console.log(`seed:swipes: owner account found (uid ${fbUser.uid.slice(0, 6)}...)`);
 
-  const decks = (await service.listDecks(ownerId)).filter((d) => d.status === "live");
+  // Never seed an A/A check: its versions are identical and its traffic must stay equal (simulate-experiment --aa owns it).
+  const aaProducts = new Set((await service.listProducts(ownerId)).filter((p) => /^A\/A check/i.test(p.name)).map((p) => p.id));
+  const decks = (await service.listDecks(ownerId)).filter((d) => d.status === "live" && !aaProducts.has(d.productId));
+  if (aaProducts.size) console.log(`seed:swipes: skipping ${aaProducts.size} A/A check product(s).`);
   if (decks.length === 0) fail("that account has no live decks. Run seed:feed -- --owner-email first.");
   const products = new Map((await service.listProducts(ownerId)).map((p) => [p.id, p]));
 
