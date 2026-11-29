@@ -6,7 +6,11 @@
 //   npm run seed:feed -- --owner-email you@example.com --products 5 --yes
 //                                     5 extra products x 4 decks = 20 decks in that existing account (never created)
 //   ... --owner-email you@example.com --products 5 --recreate --yes
-//                                     deletes that account's decks of those products and republishes them (new Flagsmith experiments)
+//                                     republishes that account's decks of those products that are NOT on Flagsmith yet (deleting
+//                                     them with their responses, claims and cards) so each gets a Flagsmith experiment
+//   npm run seed:feed -- --recreate --yes
+//                                     the same for the 5 founder accounts' starter decks. Decks already on Flagsmith are kept,
+//                                     so a re-run after a Flagsmith rate limit only redoes the ones still on the local split.
 //   npm run seed:feed -- --examples 10          dry run: 10 clearly labelled example tests ("Example: ..." products, 8 to 10 allowed)
 //   npm run seed:feed -- --examples 10 --yes    writes them (add --owner-email you@example.com to put them in your own account)
 //   npm run seed:feed -- --ideas 3 --variables headline,price --yes
@@ -42,10 +46,6 @@ const ownerEmail = argValue("--owner-email");
 const productsArg = argValue("--products");
 const recreate = process.argv.includes("--recreate");
 const examplesArg = argValue("--examples");
-if (recreate && !ownerEmail) {
-  console.error("seed:feed: --recreate only goes with --owner-email.");
-  process.exit(1);
-}
 if (productsArg !== undefined && !ownerEmail) {
   console.error("seed:feed: --products only goes with --owner-email.");
   process.exit(1);
@@ -89,7 +89,7 @@ const founders = new Set(plan.map((x) => x.idea.owner)).size;
 console.log(`seed:feed: ${plan.length} decks across ${products} products and ${founders} founders pass the publish checks.`);
 
 if (recreate) {
-  console.log(`seed:feed: --recreate: would delete that account's existing decks (with their responses, claims and comments) of these ${products} products, then publish ${plan.length} new decks so each gets a Flagsmith experiment.`);
+  console.log(`seed:feed: --recreate: would delete the existing decks of these ${products} products that are not on Flagsmith yet (with their responses, claims and cards), then publish them again so each gets a Flagsmith experiment. Decks already on Flagsmith are kept.`);
 }
 if (!write) {
   console.log("seed:feed: dry run, nothing written. Add --yes to write them to the database in MONGODB_URI.");
@@ -119,6 +119,24 @@ try {
       : "seed:feed: Flagsmith is not configured: decks go live without a flag (local split).",
   );
 
+  // --recreate: delete one account's local-split decks of the plan's products (decks on Flagsmith are kept).
+  const recreateLocal = async (ownerId, products, decks) => {
+    const names = new Set(plan.map((x) => x.idea.name));
+    const productIds = new Set(products.filter((p) => names.has(p.name)).map((p) => p.id));
+    const doomed = decks.filter((d) => productIds.has(d.productId) && !d.experimentId).map((d) => d._id);
+    if (doomed.length) {
+      await Promise.all([
+        Response.deleteMany({ deckId: { $in: doomed } }),
+        Claim.deleteMany({ deckId: { $in: doomed } }),
+        Card.deleteMany({ deckId: { $in: doomed } }),
+      ]);
+      await Product.updateMany({ _id: { $in: [...productIds] } }, { $pull: { deckIds: { $in: doomed } } });
+      await Deck.deleteMany({ _id: { $in: doomed }, ownerId });
+    }
+    console.log(`seed:feed: --recreate: deleted ${doomed.length} local-split decks; kept ${decks.filter((d) => productIds.has(d.productId) && d.experimentId).length} already on Flagsmith.`);
+    return decks.filter((d) => !doomed.includes(d._id));
+  };
+
   // One account, product list and deck list per founder that owns something in this plan.
   const owners = new Map();
   if (ownerEmail) {
@@ -136,26 +154,7 @@ try {
     const ownerId = String(user._id);
     const products = await service.listProducts(ownerId);
     let decks = await service.listDecks(ownerId);
-    if (recreate) {
-      // Only this account's decks of the products in this plan. Products are kept; their decks are rebuilt below.
-      const names = new Set(plan.map((x) => x.idea.name));
-      const productIds = new Set(products.filter((p) => names.has(p.name)).map((p) => p.id));
-      const doomed = decks.filter((d) => productIds.has(d.productId)).map((d) => d._id);
-      if (doomed.length) {
-        await Promise.all([
-          Response.deleteMany({ deckId: { $in: doomed } }),
-          Claim.deleteMany({ deckId: { $in: doomed } }),
-          Card.deleteMany({ deckId: { $in: doomed } }),
-        ]);
-        await Product.updateMany({ _id: { $in: [...productIds] } }, { $pull: { deckIds: { $in: doomed } } });
-        await Deck.deleteMany({ _id: { $in: doomed }, ownerId });
-        for (const old of decks.filter((d) => doomed.includes(d._id) && d.experimentId)) {
-          console.log(`seed:feed: note: old deck ${old._id.slice(-6)} had Flagsmith flag ${old.flagName}; left as is.`);
-        }
-      }
-      console.log(`seed:feed: --recreate: deleted ${doomed.length} existing decks.`);
-      decks = decks.filter((d) => !doomed.includes(d._id));
-    }
+    if (recreate) decks = await recreateLocal(ownerId, products, decks);
     owners.set(OWNER_SELF, { ownerId, productIds: new Map(products.map((p) => [p.name, p.id])), decks });
     console.log(`seed:feed: owner account found (uid ${fbUser.uid.slice(0, 6)}...)`);
   } else for (const founder of FOUNDERS) {
@@ -167,10 +166,12 @@ try {
     );
     const ownerId = String(user._id);
     const products = await service.listProducts(ownerId);
+    let founderDecks = await service.listDecks(ownerId);
+    if (recreate) founderDecks = await recreateLocal(ownerId, products, founderDecks);
     owners.set(founder, {
       ownerId,
       productIds: new Map(products.map((p) => [p.name, p.id])),
-      decks: await service.listDecks(ownerId),
+      decks: founderDecks,
     });
     console.log(`seed:feed: founder ${founder.name}`);
   }
@@ -194,8 +195,9 @@ try {
     const res = await service.createDeck(ownerId, { ...deckInput(idea, variable, productId), publish: true });
     if (!res.ok) throw new Error(`${idea.name} / ${variable}: ${res.error} ${(res.errors ?? []).map((e) => e.message).join(" ")}`);
     if (!res.value.experimentId) noFlag++;
-    // Every deck this script makes is a seeded demo test: mark it, so the app can label it (the field is optional).
-    if (hasExampleField) await Deck.updateOne({ _id: res.value._id }, { $set: { example: true } });
+    // Starter decks of the example founders are labelled examples (no reward claim). A real founder's own decks
+    // (--owner-email) are theirs, so they are not marked.
+    if (hasExampleField && !ownerEmail) await Deck.updateOne({ _id: res.value._id }, { $set: { example: true } });
     created++;
     console.log(`seed:feed: ${idea.name} / ${variable}: ${res.value.status}${res.value.experimentId ? `, experiment ${res.value.experimentId}` : ""}`);
   }
