@@ -38,7 +38,7 @@ function ownTarget(e: React.SyntheticEvent<HTMLElement>): boolean {
   return e.currentTarget.contains(e.target as Node);
 }
 
-const AUTO_HIDE_MS = 6000;
+const AUTO_HIDE_MS = 3500;
 
 export function AnswerReceiptStrip({
   receipt,
@@ -72,8 +72,8 @@ export function AnswerReceiptStrip({
   );
   const closeSheet = React.useCallback(() => setSheet(false), [setSheet]);
 
-  // Leaves by itself, never while the sheet is open or the pointer or focus is on it. It sits over the bottom of the
-  // screen (the answer bar on phones), so it must not stay there.
+  // Leaves by itself, never while the sheet is open or the pointer or focus is on it. It sits just above the answer row
+  // (never over Yes or No) and is short-lived.
   React.useEffect(() => {
     if (sheet || held) return;
     const timer = window.setTimeout(onDismiss, error ? AUTO_HIDE_MS + 1500 : AUTO_HIDE_MS);

@@ -1,6 +1,6 @@
 "use client";
 
-import { Layers } from "lucide-react";
+import { FlaskConical, Layers } from "lucide-react";
 import { IconTile } from "@/shared/ui/icon";
 import * as React from "react";
 import Link from "next/link";
@@ -153,7 +153,14 @@ function Row({ item }: { item: HistoryItem }) {
   return (
     <li className="flex items-start justify-between gap-3 p-4">
       <div className="min-w-0">
-        <p className="truncate font-semibold">{item.product}</p>
+        <p className="flex items-center gap-2">
+          <span className="truncate font-semibold">{item.product}</span>
+          {item.example ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">
+              <FlaskConical aria-hidden className="size-3.5" /> Example
+            </span>
+          ) : null}
+        </p>
         <p className="line-clamp-2 text-sm text-muted-foreground">
           {item.variable ? `${item.variable}: ` : ""}
           {item.shown || item.headline}

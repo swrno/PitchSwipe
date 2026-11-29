@@ -206,6 +206,8 @@ export interface DeckMeta {
   priceMode?: PriceMode;
   /** Founder-facing status label from My decks (WP5), e.g. "Won". */
   statusLabel: string;
+  /** The deck's own stored Flagsmith experiment id; the panel falls back to it until Flagsmith reports. */
+  experimentId?: string;
   /**
    * Real mode only: set when the deck is NOT running on Flagsmith (local split, no winner call). The text is the
    * stored publish failure reason, or "" when Flagsmith was not configured at publish.
@@ -232,6 +234,8 @@ export interface EvidenceView {
   fraction: number;
   /** "Not enough data yet: 12 of 50 swipers per card", or null when there is enough. */
   text: string | null;
+  /** "12 of 50 swipers per card": the count alone (the bar label), or null when there is enough. */
+  countText: string | null;
   /** "card" or "price". */
   unit: string;
 }

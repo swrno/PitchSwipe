@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { isActivePath } from "@/shared/lib/nav";
@@ -25,8 +26,21 @@ export function isTabActive(pathname: string, tab: PageTab): boolean {
 /** Sub-pages as links; the active one is underlined in the accent. Scrolls sideways on phones. */
 export function PageTabs({ tabs, label = "Sections", className }: { tabs: readonly PageTab[]; label?: string; className?: string }) {
   const pathname = usePathname();
+  const navRef = React.useRef<HTMLElement>(null);
+  // Keep the active tab in view when the row scrolls (no scrollbar is drawn).
+  React.useEffect(() => {
+    const nav = navRef.current;
+    const el = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !el) return;
+    const left = el.offsetLeft - nav.offsetLeft;
+    nav.scrollTo({ left: Math.max(0, left - 16), behavior: "auto" });
+  }, [pathname]);
   return (
-    <nav aria-label={label} className={cn("-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0", className)}>
+    <nav
+      ref={navRef}
+      aria-label={label}
+      className={cn("-mx-4 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden", className)}
+    >
       <ul className="flex min-w-max gap-1 border-b border-border">
         {tabs.map((tab) => {
           const active = isTabActive(pathname, tab);

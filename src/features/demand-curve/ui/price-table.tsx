@@ -29,14 +29,14 @@ export function PriceTable({ data }: { data: DemandCurveData }) {
               <td className={num}>{r.joined}</td>
               <td className={num}>{r.joinedText}</td>
               <td className={num}>{r.revenueText}</td>
-              <td className={num}>{r.chancePct}%</td>
+              <td className={num}>{r.swipers === 0 ? "—" : `${r.chancePct}%`}</td>
             </tr>
           ))}
           <tr className="font-semibold">
             <th scope="row" className="px-3 py-3.5 text-left">Total</th>
             <td className={num}>{totals.swipers}</td>
-            <td className={num}>{totals.saidYes} ({totals.saidYesPct}%)</td>
-            <td className={num}>{totals.joined} ({totals.joinedPct}%)</td>
+            <td className={num}>{totals.saidYes}{totals.swipers > 0 && ` (${totals.saidYesPct}%)`}</td>
+            <td className={num}>{totals.joined}{totals.swipers > 0 && ` (${totals.joinedPct}%)`}</td>
             <td className={num} />
             <td className={num} />
             <td className={num} />

@@ -60,6 +60,7 @@ async function loadDeck(store: Store, ownerId: string, deckId: string): Promise<
       status: deck.status,
       priceMode: deck.priceMode,
       statusLabel,
+      experimentId: deck.experimentId,
       ...(deck.status !== "draft" && !deck.experimentId ? { localSplitReason: deck.flagsmithError ?? "" } : {}),
     },
   };

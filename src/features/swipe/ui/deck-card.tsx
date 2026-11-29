@@ -138,10 +138,10 @@ export function DeckCard({
 
       <div className="md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-x-3">
       {card.madeFor.length > 0 ? (
-        <p className="mt-2.5 flex items-center gap-2 text-sm md:order-2 md:mt-5 md:self-end" lang="en">
-          <User aria-hidden className="size-4 shrink-0" style={{ color: accent }} />
+        <p className="mt-2.5 flex items-start gap-2 text-sm md:order-2 md:mt-5 md:self-end" lang="en">
+          <User aria-hidden className="mt-0.5 size-4 shrink-0" style={{ color: accent }} />
           <span className="whitespace-nowrap text-muted-foreground">Made for</span>
-          <span className="min-w-0 truncate font-bold">{card.madeFor.join(", ")}</span>
+          <span className="line-clamp-2 min-w-0 font-bold">{card.madeFor.join(", ")}</span>
         </p>
       ) : null}
 

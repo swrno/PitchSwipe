@@ -29,6 +29,11 @@ export function chanceSentence(chance: number): string {
   return `${article(p)} ${p} chance`;
 }
 
+/** "12 of 50 swipers per card": the count alone, for a progress bar label. */
+export function countText(have: number, unit = "card", needed: number = LIMITS.minIdentitiesPerCard): string {
+  return `${Math.max(0, Math.floor(have))} of ${needed} swipers per ${unit}`;
+}
+
 /** "Not enough data yet: 12 of 50 swipers per card". `unit` is "card" or "price". */
 export function notEnoughText(have: number, unit = "card", needed: number = LIMITS.minIdentitiesPerCard): string {
   return `Not enough data yet: ${Math.max(0, Math.floor(have))} of ${needed} swipers per ${unit}`;

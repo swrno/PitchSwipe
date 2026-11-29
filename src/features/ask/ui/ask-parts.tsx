@@ -8,7 +8,11 @@ import { ArrowUpRight, Check, CheckCircle2, Copy } from "lucide-react";
 import { StatusText } from "@/features/decks/ui/primitives";
 import type { StatusTone } from "@/features/decks/status";
 import type { RenderedComponent } from "@/features/ask/types";
+import { plural } from "@/shared/lib/plural";
 import { cn } from "@/shared/lib/utils";
+
+/** Card counts arrive as formatted strings ("1,200"); "1 test", "2 tests". */
+const num = (s: string): number => Number(s.replace(/,/g, "")) || 0;
 
 type Bar = Extract<RenderedComponent, { kind: "barList" }>;
 
@@ -181,7 +185,7 @@ function ProductList({ c }: { c: Extract<RenderedComponent, { kind: "productList
                 {p.role === "cofounder" && <span className="ml-1.5 text-xs font-normal text-muted-foreground">Co-founder</span>}
               </span>
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                {p.tests} tests · {p.live} live · {p.waitlist} waitlist
+                {plural(num(p.tests), "test")} · {p.live} live · {p.waitlist} waitlist
               </span>
             </Link>
           </li>
@@ -206,7 +210,7 @@ function TestTable({ c }: { c: Extract<RenderedComponent, { kind: "testTable" }>
                 {r.status}
               </StatusText>
               <span className="col-span-2 text-xs tabular-nums text-muted-foreground">
-                {r.swipers} swipes · {r.waitlist} waitlist
+                {plural(num(r.swipers), "swipe")} · {r.waitlist} waitlist
               </span>
             </Link>
           </li>

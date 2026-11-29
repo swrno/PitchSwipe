@@ -90,6 +90,11 @@ export async function claimReward(deps: ClaimsDeps, input: { responseId: string;
     return { ok: false, status: 400, error: "This is your own test. It is not counted, so there is no reward to claim." };
   }
 
+  // Example tests have no real founder, so no email is ever collected for them (the card already hides Claim).
+  if (deck.example === true) {
+    return { ok: false, status: 400, error: "This is an example test. There is no reward to claim." };
+  }
+
   const email = normalizeEmail(ctx.email);
   const saved = await deps.store.saveClaim({
     deckId: response.deckId,

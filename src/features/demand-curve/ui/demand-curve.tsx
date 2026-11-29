@@ -70,8 +70,8 @@ export function demandStatTiles(data: DemandCurveData): { id: string; label: str
   const { totals } = data;
   return [
     { id: "dc-swipers", label: "Swipers", node: <Stat value={totals.swipers} label={totals.perPriceSwipers ? `Swipers, ${totals.perPriceSwipers} per price` : "Swipers"} /> },
-    { id: "dc-yes", label: "Said yes", node: <Stat value={totals.saidYes} label={`Said yes (${totals.saidYesPct}%)`} /> },
-    { id: "dc-joined", label: "Joined waitlist", node: <Stat value={totals.joined} label={`Joined waitlist (${totals.joinedPct}%)`} /> },
+    { id: "dc-yes", label: "Said yes", node: <Stat value={totals.saidYes} label={totals.swipers > 0 ? `Said yes (${totals.saidYesPct}%)` : "Said yes"} /> },
+    { id: "dc-joined", label: "Joined waitlist", node: <Stat value={totals.joined} label={totals.swipers > 0 ? `Joined waitlist (${totals.joinedPct}%)` : "Joined waitlist"} /> },
     { id: "dc-best", label: "Best price", node: <Stat dark value={data.bestTileValue} label={data.bestTileLabel} />, className: "hidden md:block" },
   ];
 }

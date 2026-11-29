@@ -180,6 +180,20 @@ export function founderFirstName(ownerName: string | undefined): string {
 }
 
 /** Capital first letter, for a name that opens a sentence: "the founder" -> "The founder". */
+/**
+ * "Claim your reward: first access if this gets built". A reward written as an offer ("Get first access ...") loses its
+ * leading verb; the first letter is lower-cased after the colon unless the word is an acronym, a number or a name-like
+ * mixed-case word (iPhone, API).
+ */
+export function rewardClaimLine(reward: string | undefined): string {
+  let r = (reward ?? "").trim().replace(/^(get|receive|enjoy|win|unlock|claim)\s+/i, "").replace(/[.!?\s]+$/, "");
+  if (!r) return "Claim your launch reward";
+  const word = r.split(/\s+/)[0] ?? "";
+  const keep = /[0-9]/.test(word) || /[A-Z].*[A-Z]/.test(word) || /^[a-z]+[A-Z]/.test(word) || !/^[A-Z]/.test(word);
+  if (!keep) r = r.charAt(0).toLowerCase() + r.slice(1);
+  return `Claim your reward: ${r}`;
+}
+
 export function sentenceCase(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

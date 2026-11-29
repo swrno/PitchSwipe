@@ -417,6 +417,21 @@ describe("transcribeRequest", () => {
   });
 });
 
+describe("claims on an example test", () => {
+  it("is refused: no email is stored and nothing reaches Flagsmith", async () => {
+    const key = `u:${"c".repeat(24)}`;
+    const { rec } = seedResponse({ swiperKey: key });
+    const tokenFor = signServedToken(SECRET, key, { deckId: rec.deckId, cardKey: rec.cardId, servedAt: NOW - 60_000, source: "feed" });
+    const { deps: d, tracked } = deps({
+      swipeStore: { ...swipeStoreWith("42"), getDeckById: async (id) => ({ ...(await swipeStoreWith("42").getDeckById(id)), example: true }) },
+    });
+    const out = await claimReward(d, { responseId: rec.id, token: tokenFor }, { swiperKey: key, email: "swiper@example.com", emailVerified: true });
+    assert.equal(out.ok, false);
+    assert.equal(out.status, 400);
+    assert.equal(tracked.length, 0);
+  });
+});
+
 describe("claims on your own test", () => {
   it("the owner and co-founders cannot claim, and nothing reaches Flagsmith", async () => {
     const tag = (deck) => (deck ? { ...deck, productId: "prod-1" } : deck);

@@ -7,7 +7,7 @@ import type { DeckStatus } from "@/types";
 import { swiperIdHex } from "../identity";
 import { LINK_STATUSES, type SaveResult, type SwipeStore } from "./store";
 import type { Accent, SwipeCardRow, SwipeDeck, SwipeProduct, SwipeShared } from "../types";
-import { STARTER_OWNER_UID } from "../starter";
+import { STARTER_OWNER_UID, isExampleDeck } from "../starter";
 
 type Row = Record<string, unknown>;
 
@@ -74,6 +74,8 @@ async function hydrate(rows: Row[]): Promise<SwipeDeck[]> {
     const productRow = productRows.find((p) => String(p._id) === String(row.productId)) ?? null;
     const owner = owners.find((o) => String(o._id) === String(row.ownerId));
     const boost = (row.boost ?? {}) as Row;
+    // Owners come from the one batched query above (not per card). A sample deck never shows its invented founder.
+    const example = isExampleDeck({ example: row.example === true }, owner ? String(owner.firebaseUid ?? "") : null);
     const cards: SwipeCardRow[] = cardRows
       .filter((c) => String(c.deckId) === String(row._id))
       .map((c) => ({ id: String(c._id), variantKey: String(c.variantKey), value: c.value }));
@@ -97,9 +99,9 @@ async function hydrate(rows: Row[]): Promise<SwipeDeck[]> {
         budget: Number(boost.budget ?? 0),
         spent: Number(boost.spent ?? 0),
       },
-      product: toProduct(snapshot as Row | undefined, productRow, owner ? String(owner.name) : undefined),
+      product: toProduct(snapshot as Row | undefined, productRow, owner && !example ? String(owner.name) : undefined),
       starter: owner?.firebaseUid === STARTER_OWNER_UID,
-      example: row.example === true,
+      example,
     };
   });
 }
