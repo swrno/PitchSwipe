@@ -23,7 +23,8 @@
     "cap:sync": "cap sync",
     "cap:android": "cap open android",
     "cap:ios": "cap open ios",
-    "cap:doctor": "cap doctor"
+    "cap:doctor": "cap doctor",
+    "notices": "node scripts/third-party-notices.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.103",
