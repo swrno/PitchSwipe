@@ -70,17 +70,39 @@ async function build(ownerId: string, deckId: string): Promise<WatchedDeck | nul
   };
 }
 
+/** Flagsmith's own numbers can trail the events, so a deck stays on the list this long after its last swipe. */
+export const WATCH_AFTER_LAST_SWIPE_MS = 30 * 60_000;
+
+/**
+ * Whether the watcher should read a deck's Flagsmith results now. Flagsmith's free plan allows 50,000 API calls a month, and
+ * a live deck with no swipes cannot change its result, so only decks with a counted swipe since shortly before their last
+ * check are read (never-checked decks with swipes are read once).
+ */
+export function needsCheck(lastSwipeAt: Date | null, watchedAt: Date | null): boolean {
+  if (!lastSwipeAt) return false;
+  if (!watchedAt) return true;
+  return lastSwipeAt.getTime() > watchedAt.getTime() - WATCH_AFTER_LAST_SWIPE_MS;
+}
+
 export function createDeckSource(): DeckSource {
   return {
     async listWatchable() {
       const { connectDb } = await import("@/shared/lib/db");
-      const { Deck } = await import("@/models");
+      const { Deck, Response } = await import("@/models");
       await connectDb();
-      const rows = (await Deck.find({ status: { $in: ["live", "decided"] }, shippedAt: null })
-        .select("_id ownerId")
+      const rows = (await Deck.find({ status: { $in: ["live", "decided"] }, shippedAt: null, experimentId: { $nin: [null, ""] } })
+        .select("_id ownerId watchedAt")
         .lean()) as unknown as Row[];
+      if (rows.length === 0) return [];
+      // Newest counted swipe per deck, in one query.
+      const latest = (await Response.aggregate([
+        { $match: { deckId: { $in: rows.map((r) => r._id) }, counted: true } },
+        { $group: { _id: "$deckId", at: { $max: "$createdAt" } } },
+      ])) as { _id: unknown; at: Date }[];
+      const lastSwipe = new Map(latest.map((l) => [str(l._id), l.at]));
       const out: WatchedDeck[] = [];
       for (const r of rows) {
+        if (!needsCheck(lastSwipe.get(str(r._id)) ?? null, (r.watchedAt as Date | undefined) ?? null)) continue;
         const w = await build(str(r.ownerId), str(r._id));
         if (w?.experimentId) out.push(w);
       }
@@ -124,6 +146,14 @@ export function createResultsSource(): ResultsSource {
         if (!flagsmith.isNotConfigured(error)) {
           console.error("assistant: could not read Flagsmith", error instanceof Error ? error.message : error);
         }
+      }
+      try {
+        const { connectDb } = await import("@/shared/lib/db");
+        const { Deck } = await import("@/models");
+        await connectDb();
+        await Deck.updateOne({ _id: deck.deckId }, { $set: { watchedAt: new Date() } });
+      } catch {
+        // Not fatal: the deck is simply read again on the next tick.
       }
       let swipers: number | null = null;
       try {
