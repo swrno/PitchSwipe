@@ -1,10 +1,16 @@
 /**
  * The chat's tool registry (server only), by kind:
  *  - READ: run at once, return data + a card + facts for the number guard (results tools and the account tools).
+ *  - PROPOSE: propose_ship and propose_undo. Read only, so no approval step: they read the review (fresh Flagsmith results,
+ *    the decided rule in code) or the ship record through read-only deps (read methods only, no Flagsmith admin port, no
+ *    Deck.watchedAt stamp), and return a code-drawn approval card plus facts.
+ *    They never ship, complete an experiment, change a flag or undo. Only the user's click on that card's button calls
+ *    POST /api/decks/[id]/ship (approve: true) or .../ship/undo, which check the owner themselves (the ship route also
+ *    re-reads Flagsmith and re-applies the decided rule).
  *  - ACTION: every one has `needsApproval: true`. The stream stops at an approval request carrying a preview built by code
  *    from the user's own data; the tool runs only after the user approves in the chat, and re-checks access in the services.
  *  - CLIENT: no `execute`. The browser runs them (open a page, start a download, switch theme).
- * Shipping a winner is not here: the AI never decides or ships.
+ * No tool here ships a winner or undoes a ship: the AI never decides or ships, it can only propose.
  */
 import { randomBytes } from "node:crypto";
 import { tool, type SingleToolApprovalFunction, type ToolSet } from "ai";
@@ -16,10 +22,11 @@ import { validateAppPath, TEST_TABS } from "../app-map";
 import { COMPUTE_OPS } from "../compute";
 import { buildComponents, devTrace } from "../compose";
 import { SEGMENT_BY_NAMES, COMPONENT_NAMES, type AskToolCtx, type ComponentSpec, type RenderedComponent } from "../types";
-import { ASK_TOOLS } from "./tools";
+import { ASK_TOOLS, resolveDeck } from "./tools";
 import { ACTIONS, ACTION_BY_NAME, type Done } from "./actions";
 import * as acct from "./account";
 import { getHistoryTool, getWalletTool } from "./swiper";
+import { proposeShip, proposeUndo, type ReviewDeps } from "./propose";
 import type { AccountAskCtx } from "./account-ctx";
 import type { Actor } from "./account";
 
@@ -35,9 +42,14 @@ export interface ChatRun {
   counts: Map<string, number>;
   /** Components the `show` tool drew this request (for "is any data on screen?"). */
   shown?: number;
+  /** Read-only review wiring for the propose tools. Tests inject fakes; by default the assistant's own sources. */
+  reviewDeps?: () => Promise<ReviewDeps>;
 }
 
 export const newRun = (ctx: ChatRun["ctx"], actor: Actor | null = null): ChatRun => ({ ctx, actor, steps: [], extraFacts: [], counts: new Map() });
+
+/** The assistant's read-only review sources (no Flagsmith admin port). Loaded on first use only. */
+const defaultReviewDeps = async (): Promise<ReviewDeps> => (await import("@/features/assistant/server/server")).reviewDeps();
 
 /* Names -------------------------------------------------------------------------------- */
 
@@ -46,6 +58,8 @@ export const RESULTS_READ_TOOLS = ASK_TOOLS.map((t) => t.name);
 export const READ_TOOL_NAMES: readonly string[] = [...RESULTS_READ_TOOLS, ...ACCOUNT_READ_TOOLS];
 export const ACTION_TOOL_NAMES: readonly string[] = ACTIONS.map((a) => a.name);
 export const CLIENT_TOOL_NAMES = ["open_page", "open_download", "set_theme"] as const;
+/** Read-only proposals: they return an approval card; only the user's click on it ships or undoes. */
+export const PROPOSE_TOOL_NAMES = ["propose_ship", "propose_undo"] as const;
 
 /** Signs approval requests so a client cannot forge an approval for a call the server never asked about. */
 const APPROVAL_SECRET = process.env.CHAT_APPROVAL_SECRET || process.env.SWIPE_SIGNING_SECRET || randomBytes(32).toString("hex");
@@ -182,6 +196,24 @@ const needActor = (run: ChatRun): Actor => {
   return run.actor;
 };
 
+/** The test a proposal is about, found the same way the results tools find theirs (and checked against the user's access). */
+async function proposalDeck(run: ChatRun, token: unknown): Promise<string> {
+  let wanted = token;
+  if (run.ctx.ensure) {
+    const loaded = await run.ctx.ensure(token);
+    if (loaded) wanted = loaded;
+  }
+  if (!Object.keys(run.ctx.decks).length) throw new Error("The user has no tests yet. Offer to create a product or a draft test.");
+  return resolveDeck(run.ctx as AskToolCtx, wanted).id;
+}
+
+const PROPOSE_DESC: Record<(typeof PROPOSE_TOOL_NAMES)[number], string> = {
+  propose_ship:
+    "Propose shipping a test's winner. Code reads Flagsmith's fresh results and the decided rule, and the user sees an approval card with the chance, lift, swipers per card, the sample-ratio check and exactly what shipping changes. Changes nothing: only the user's click on Approve ships. When the test is not decided, the result says why.",
+  propose_undo:
+    "Propose switching a shipped test back to its control card. The user sees an approval card with what undo changes. Changes nothing: only the user's click on Undo ship undoes it. When nothing is shipped, the result says why.",
+};
+
 /* Tools --------------------------------------------------------------------------------------- */
 
 export function buildChatTools(run: ChatRun): ToolSet {
@@ -212,6 +244,25 @@ export function buildChatTools(run: ChatRun): ToolSet {
       inputSchema: ACCOUNT_SCHEMAS[name] as z.ZodObject,
       toModelOutput: ({ output }) => forModel(output),
       execute: (input: unknown) => step(run, name, input as Record<string, unknown>, (ref) => (ACCOUNT_RUN[name] as AccountRunner)(input as Record<string, unknown>, needActor(run), ref)),
+    });
+  }
+
+  // Proposals: read only, so no approval step. They resolve the test like the results tools, then hand back a card.
+  // The card's own button is the only way to ship or undo (a human click that calls the ship route).
+  for (const name of PROPOSE_TOOL_NAMES) {
+    tools[name] = tool({
+      description: PROPOSE_DESC[name],
+      inputSchema: z.object({ deck }),
+      toModelOutput: ({ output }) => forModel(output),
+      execute: (input: { deck?: string }) =>
+        step(run, name, input as Record<string, unknown>, async (ref) => {
+          const actor = needActor(run);
+          const deckId = await proposalDeck(run, input.deck);
+          const deps = await (run.reviewDeps ?? defaultReviewDeps)();
+          if (name === "propose_undo") return proposeUndo(deps, actor.ownerId, deckId);
+          // The card's numbers come from the review's own Flagsmith read; the Results payload is only a fallback.
+          return proposeShip(deps, actor.ownerId, deckId, { ref, panel: run.ctx.decks[deckId]?.payload.flagsmith });
+        }),
     });
   }
 

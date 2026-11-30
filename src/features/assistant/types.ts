@@ -3,6 +3,7 @@
  * Type-only: safe to import from client components.
  */
 import type { FlagsmithExperimentResults } from "@/types";
+import type { ExperimentResults } from "@/features/flagsmith/results";
 
 export const SNOOZE_HOURS = 24;
 
@@ -95,6 +96,11 @@ export interface ResultsSnapshot {
   results: FlagsmithExperimentResults | null;
   /** Counted swipes (spec 5.9), for display. */
   swipers: number | null;
+  /**
+   * What Flagsmith reported in the same read, before it was adapted into `results` (lift, credible interval, SRM
+   * p-value and its source). Optional and display only: the decided rule and the ship path never read it.
+   */
+  detail?: ExperimentResults | null;
 }
 
 /** What My decks shows (dark card) and what /api/notifications returns. */

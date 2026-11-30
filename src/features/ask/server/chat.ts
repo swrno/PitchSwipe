@@ -2,7 +2,8 @@
  * "Ask PitchSwipe" on the Vercel AI SDK (server only): an ACCOUNT-scoped assistant with native tool calling + generative UI.
  *
  *  - Tools (registry.ts): read tools run at once, action tools stop for the user's approval in the chat, client tools run in
- *    the browser. `show` draws results components.
+ *    the browser. `show` draws results components. propose_ship / propose_undo only return an approval card: the user
+ *    ships or undoes by clicking it (the card calls the ship route), never the model.
  *  - Number safety: the model never types a figure. Every text block it writes is held back by
  *    `numberGuard` and, at its end, replaced by checkAndFill(text, every fact seen this request)
  *    or by FALLBACK_TEXT. Components and cards are built by code from tool results.
@@ -20,7 +21,7 @@ import { MAX_QUESTION, askInput } from "../prompt";
 import { COMPONENT_NAMES, type AskToolCtx } from "../types";
 import { pickTools, resumedTools } from "./router";
 import { guardText, repairPrompt, type Repair } from "./salvage";
-import { ACTION_TOOL_NAMES, CLIENT_TOOL_NAMES, approvalSecret, buildChatTools, buildToolApproval, newRun, type ChatRun } from "./registry";
+import { ACTION_TOOL_NAMES, CLIENT_TOOL_NAMES, PROPOSE_TOOL_NAMES, approvalSecret, buildChatTools, buildToolApproval, newRun, type ChatRun } from "./registry";
 import type { Actor, PageInfo } from "./account";
 
 export { buildChatTools, newRun, type ChatRun };
@@ -94,7 +95,9 @@ export function chatSystemPrompt(ctx: AskToolCtx, page?: PageInfo, mentions: { k
     "- Read: list_products, list_tests, get_plan_usage, get_wallet, get_history, get_current_page, get_current_time, get_profile, list_pages, and results for ANY of the user's tests (get_results, get_segments, get_experiment, get_price_curve, get_comments, draft_deck). compute does all maths.",
     `- Act (the user approves each one in a card first): ${ACTION_TOOL_NAMES.join(", ")}. A draft is only a draft: publishing is its own action.`,
     `- Browser: ${CLIENT_TOOL_NAMES.join(", ")} (open a page, start a download, switch theme).`,
-    "- You can NOT ship a winner, stop or restart a test, change a flag, delete data or unarchive. Shipping is the user's own decision on the test's Review and ship screen: never decide it, never ship it. Offer open_page to that screen only when get_experiment says the test is decided.",
+    "- Propose (changes nothing): propose_ship shows the user an approval card for a test's winner, with Flagsmith's numbers and exactly what shipping changes; propose_undo shows one for switching a shipped test back. The user ships or undoes by clicking Approve or Undo ship on that card.",
+    "- You cannot ship, stop or restart tests or change flags yourself, and you cannot delete data or unarchive. Shipping is the user's own decision: never decide it, never ship it.",
+    "- When the user asks to ship, approve, roll out, review or go with a winner, call propose_ship. To undo, revert, roll back or switch back a shipped test, call propose_undo. Never say you shipped or undid a test, or that a ship or undo happened: only the card reports that. You may say a test is already shipped when propose_ship says alreadyShipped. After a proposal write one short sentence: the card shows the details and nothing changes until they press its button. If it says the test is not decided, say why in one sentence with its facts.",
     "",
     "How to work:",
     "1. Call the tools you need. Use get_current_page when the user says 'this test' or 'here'. Pass ids from tool results, never guessed ids.",
@@ -119,7 +122,7 @@ export function chatSystemPrompt(ctx: AskToolCtx, page?: PageInfo, mentions: { k
     '- statRow, barList, demandCurve: source is a get_results, get_segments or get_price_curve call. "highlight" is a row label or card key.',
     '- commentQuotes: source get_comments, optional "pick": comment ids.',
     '- insightCard: the Result or Lead card. source is get_segments, get_experiment, get_comments or get_price_curve. "text" is one or two sentences with {fact.key} placeholders. Code adds the tag and the source line.',
-    "- deckDraft: source draft_deck. reviewAndShip: source get_experiment, only when it is decided; it only opens the approval screen.",
+    "- deckDraft: source draft_deck. reviewAndShip: source get_experiment, only when it is decided; it only opens the approval screen. Prefer propose_ship, which draws its own approval card.",
     "",
     `The user is on: ${here}.`,
     ...(mentions.length ? [`The user @mentioned (ids are checked): ${mentions.map((m) => `${m.kind} "${m.label}" id ${m.id}`).join("; ")}.`] : []),
@@ -229,6 +232,18 @@ const textParts = (id: string, text: string): V4Part[] => [
 
 const finish = (unified: "stop" | "tool-calls"): V4Part => ({ type: "finish", usage: USAGE, finishReason: { unified, raw: undefined } });
 
+/** The scripted model's line after a proposal, from the tool's own result. Never claims that anything shipped. */
+export function proposalLine(step: Pick<ChatRun["steps"][number], "tool" | "ok" | "result">): string {
+  if (!step.ok) return "I could not check that test. Nothing was changed.";
+  const r = step.result as { canShip?: boolean; canUndo?: boolean; alreadyShipped?: boolean };
+  if (step.tool === "propose_undo") {
+    return r.canUndo ? "Here is what undo would change. Nothing changes until you press Undo ship on the card." : "There is nothing to undo for this test. The card says why.";
+  }
+  if (r.canShip) return "Flagsmith has decided this test. The card shows what shipping changes. Nothing changes until you press Approve on it.";
+  if (r.alreadyShipped) return "This test is already shipped. Nothing was changed.";
+  return "This test is not ready to ship yet. The card shows why. Nothing was changed.";
+}
+
 /** A model that just says one thing (no deck yet, and so on). */
 export function sayModel(text: string): LanguageModel {
   return new MockLanguageModelV4({ doStream: async () => streamOf([...textParts("t1", text), finish("stop")]) });
@@ -240,6 +255,11 @@ export function mockModel(run: ChatRun, question: string): LanguageModel {
   let seq = 0;
   return new MockLanguageModelV4({
     doStream: async (opts) => {
+      // After a proposal: one line from its result. The card itself is the only way to ship or undo.
+      const lastStep = run.steps[run.steps.length - 1];
+      if (lastStep && (PROPOSE_TOOL_NAMES as readonly string[]).includes(lastStep.tool)) {
+        return streamOf([...textParts("t1", proposalLine(lastStep)), finish("stop")]);
+      }
       // Resuming after an approved or declined action: say what happened from the tool result, never before.
       const last = opts?.prompt?.[opts.prompt.length - 1];
       if (last && last.role === "tool") {
@@ -251,6 +271,16 @@ export function mockModel(run: ChatRun, question: string): LanguageModel {
         const make = /create (?:a )?product (?:called|named) ([A-Za-z0-9 ]{1,40})/i.exec(question);
         if (make) {
           return streamOf([{ type: "tool-call", toolCallId: `mock${++seq}`, toolName: "create_product", input: JSON.stringify({ name: make[1].trim(), industry: "SaaS" }) }, finish("tool-calls")]);
+        }
+        // Review, ship or undo questions: propose (never ship). The @mentioned test, else the one the user is looking at.
+        const proposal = /\b(undo|revert|roll ?back|switch (it )?back|unship)\b/i.test(question)
+          ? "propose_undo"
+          : /\b(ship|shipping|review|roll ?out|approve|go with)\b/i.test(question)
+            ? "propose_ship"
+            : null;
+        if (proposal) {
+          const test = run.actor?.mentions?.find((m) => m.kind === "test")?.id;
+          return streamOf([{ type: "tool-call", toolCallId: `mock${++seq}`, toolName: proposal, input: JSON.stringify(test ? { deck: test } : {}) }, finish("tool-calls")]);
         }
         if (/how many products|my products|list.*products/i.test(question)) {
           return streamOf([{ type: "tool-call", toolCallId: `mock${++seq}`, toolName: "list_products", input: "{}" }, finish("tool-calls")]);
@@ -307,9 +337,12 @@ export async function runChat(options: {
   abortSignal?: AbortSignal;
   /** Called when the stream ends, with the assistant message this turn produced (the route saves the chat here). */
   onTurnFinish?: (responseMessage: UIMessage) => void | Promise<void>;
+  /** Read-only review wiring for the propose tools (tests inject fakes). */
+  reviewDeps?: ChatRun["reviewDeps"];
 }): Promise<Response> {
   const { ctx, actor } = options;
   const run = newRun(ctx, actor);
+  if (options.reviewDeps) run.reviewDeps = options.reviewDeps;
   const real = sdkModel();
   const lastUser = [...options.messages].reverse().find((m) => m.role === "user");
   const question = lastUser?.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ").slice(0, MAX_QUESTION) ?? "";

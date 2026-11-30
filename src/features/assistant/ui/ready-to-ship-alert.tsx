@@ -2,9 +2,10 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Bell } from "lucide-react";
+import { Bell, Sparkles } from "lucide-react";
 
 import type { AlertView } from "@/features/assistant/types";
+import { SHIP_CHANGED_EVENT, openAsk, reviewRequest } from "@/features/ask/ui/ask-events";
 import { cn } from "@/shared/lib/utils";
 
 import { assistantJson } from "./api";
@@ -21,6 +22,8 @@ function ago(iso: string, now: number): string {
 /**
  * Dark "Test decided" card at the top of My decks (phone 17, web 19). Renders nothing when no
  * alert is open. "Review and ship" opens the review sheet; "Later" snoozes the alert for 24 h.
+ * "Ask PitchSwipe to review" opens the chat with this test mentioned: the assistant answers with
+ * an approval card, and only the founder's click on it ships. After a ship or undo from that card it loads again at once.
  * Re-checks every minute so a withdrawn alert disappears.
  */
 export function ReadyToShipAlert({ className, onChanged }: { className?: string; onChanged?: () => void }) {
@@ -42,6 +45,20 @@ export function ReadyToShipAlert({ className, onChanged }: { className?: string;
     load();
     const t = setInterval(load, 60_000);
     return () => clearInterval(t);
+  }, [load]);
+
+  // A ship or an undo from the chat's approval card: load again now rather than at the next poll.
+  const changed = React.useRef(onChanged);
+  React.useEffect(() => {
+    changed.current = onChanged;
+  }, [onChanged]);
+  React.useEffect(() => {
+    const onShipChanged = () => {
+      load();
+      changed.current?.();
+    };
+    window.addEventListener(SHIP_CHANGED_EVENT, onShipChanged);
+    return () => window.removeEventListener(SHIP_CHANGED_EVENT, onShipChanged);
   }, [load]);
 
   async function later(deckId: string) {
@@ -71,7 +88,7 @@ export function ReadyToShipAlert({ className, onChanged }: { className?: string;
           </div>
           <h2 className="text-lg font-semibold tracking-tight mb-3 md:text-[1.7rem]">{a.headline}</h2>
           <p className="mb-5 text-muted-foreground">{a.body}</p>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => setReviewing(a.deckId)}
@@ -85,6 +102,13 @@ export function ReadyToShipAlert({ className, onChanged }: { className?: string;
               className="pressable h-12 rounded-lg border-2 border-ink px-7 text-base font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
             >
               Later
+            </button>
+            <button
+              type="button"
+              onClick={() => openAsk(reviewRequest({ deckId: a.deckId, label: `${a.productName} ${a.title}` }))}
+              className="pressable flex h-12 w-full items-center justify-center gap-2 rounded-lg border border-border px-5 text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink md:w-auto"
+            >
+              <Sparkles className="size-4" aria-hidden /> Ask PitchSwipe to review
             </button>
           </div>
         </section>

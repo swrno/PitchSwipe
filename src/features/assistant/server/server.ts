@@ -1,6 +1,6 @@
 /** Default (env-backed) wiring for the assistant routes. Server only. */
 import { defaultMailer } from "./mailer";
-import type { FlagsmithPort, ShipDeps } from "../ship";
+import type { FlagsmithPort, ReviewDeps, ShipDeps } from "../ship";
 import { createDeckSource, createResultsSource } from "./sources";
 import { getAssistantStore } from "./store";
 import type { WatcherDeps } from "./watcher";
@@ -56,6 +56,23 @@ export async function shipDeps(): Promise<ShipDeps> {
     store: getAssistantStore(),
     flagsmith: await realFlagsmith(),
     insight: (deck) => insightFor(deck.ownerId, deck.deckId),
+    siteDomain: (deck) => siteDomainFor(deck.ownerId, deck.deckId),
+  };
+}
+
+/**
+ * Read-only wiring for the chat's ship and undo proposals: the same deck, results and store sources as the review
+ * sheet, but only their read methods, no Flagsmith admin port (nothing reached through these deps can change a flag),
+ * no Deck.watchedAt stamp (markWatched: false, so a proposal never makes the watcher skip a deck) and no insight line
+ * (it would read the results a second time).
+ */
+export function reviewDeps(): ReviewDeps {
+  const decks = createDeckSource();
+  const store = getAssistantStore();
+  return {
+    decks: { getForOwner: (ownerId, deckId) => decks.getForOwner(ownerId, deckId) },
+    results: createResultsSource({ markWatched: false }),
+    store: { getShip: (deckId) => store.getShip(deckId) },
     siteDomain: (deck) => siteDomainFor(deck.ownerId, deck.deckId),
   };
 }
