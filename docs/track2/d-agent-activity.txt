@@ -1,0 +1,100 @@
+Settings
+
+Manage your profile, colours, test plan and what Ask PitchSwipe did for you.
+
+Profile
+Appearance
+Plan
+Agent activity
+
+What Ask PitchSwipe proposed for you, what you answered, and what each approved step did on Flagsmith. Ask PitchSwipe only proposes: every change here ran after your own click. Every number is read from the logs.
+
+Proposed
+
+4
+
+Approved
+
+3
+
+Rejected
+
+1
+
+Flagsmith calls
+
+7
+
+Median approval to done
+
+891 ms
+
+Over 3 finished actions
+
+Totals cover the actions listed below.
+
+Watcher
+
+The watcher checked 22 tests in the last 24 hours (71 checks).
+
+4 runs logged since the run log started (30 Nov, 07:55). It only reads Flagsmith and tells you when a test is decided; it never ships.
+
+Measured
+
+Measured from logs. No estimates.
+
+Tests published from Ask PitchSwipe
+
+publish_test: 7 Flagsmith calls in 5.2 s after one approval
+
+Approved 30 Nov, 07:54
+
+Decided to shipped
+
+Mess Menu Daily · Headline test: decided to shipped in 26 min
+
+Decided 29 Nov, 16:05 · Shipped 29 Nov, 16:30
+
+Actions, newest first
+
+Undo proposal
+
+Mess Menu Daily Headline test
+
+Rejected
+
+30 Nov, 07:58 · Rejected 30 Nov, 07:58
+
+deck: 6b0b8fd4c263aa389a56e236
+
+Publish test
+
+Approved
+
+30 Nov, 07:54 · Approved 30 Nov, 07:54 · 7 Flagsmith calls · Approval to done 5.2 s · Flagsmith 4.3 s
+
+Test published. Study Group Live Headline is live.
+
+test: 6b0cddcf7ee052b35d87d4a9
+
+Flagsmith calls (7)
+
+Publish test
+
+Approved
+
+30 Nov, 07:53 · Approved 30 Nov, 07:53 · 0 Flagsmith calls · Approval to done 426 ms
+
+Check the highlighted fields. Price is required on every card.
+
+test: 6b0cddcf7ee052b35d87d4a9
+
+Draft a test
+
+Approved
+
+30 Nov, 07:51 · Approved 30 Nov, 07:52 · 0 Flagsmith calls · Approval to done 891 ms
+
+Draft saved. A headline draft for Study Group Live is saved. Finish it and publish when ready.
+
+product: Study Group Live · variable: headline · versions: ["Study with a live group every evening","Never study alone again"]

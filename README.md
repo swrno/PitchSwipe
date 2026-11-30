@@ -20,15 +20,15 @@ a little for every honest answer.
 ## How we use Flagsmith
 
 > **Not the same project as the other GitHub repo named PitchSwipe.** That one is a ByteBank hackathon winner. This
-> project is separate and was built for Flagsmith Toggle Wars, Track 01. Source:
-> [github.com/swrno/PitchSwipe](https://github.com/swrno/PitchSwipe).
+> project is separate and was built for Flagsmith Toggle Wars: Track 01, and Track 2 (see
+> [Track 2: the agent](#track-2-the-agent)). Source: [github.com/swrno/PitchSwipe](https://github.com/swrno/PitchSwipe).
 
 **Demo video:** *link to be added.* The app's footer shows it once `DEMO_VIDEO_URL` in
 [`src/shared/lib/links.ts`](src/shared/lib/links.ts) is set; it stays empty (and the link stays hidden) until the
 video is public. Put the same URL here then.
 
 Flagsmith is the whole decision engine. The app never picks a winner itself, AI never decides or ships anything,
-and every number comes from Flagsmith's results. The loop: **test on swipers, Flagsmith picks the winner, your real
+and every decision number (chance to win, identities per card, sample-ratio check) comes from Flagsmith's results. The loop: **test on swipers, Flagsmith picks the winner, your real
 site updates through the same flag, with no deploy.**
 
 The five steps, and the Flagsmith API calls each one makes (all in `src/features/flagsmith/`, the only code that talks
@@ -59,6 +59,205 @@ on their real site, no deploy needed.
   versions are identical, where no winner should be found. Read the script's header for its flags. (Commands to run; this
   README makes no claim about their results.)
 - **Live smoke test of the Flagsmith code path:** `node --env-file=.env.local --import ./scripts/register-ts.mjs scripts/flagsmith-lifecycle.mjs --yes --traffic 12`
+
+## Track 2: the agent
+
+**Ask PitchSwipe** is the chat on every founder page. It is an agent: it reads your products and tests, including
+Flagsmith's experiment results, and proposes changes. It cannot ship, complete an experiment or change a flag on its
+own. Every change it makes runs only after the founder clicks that action's approval card (or **Approve all** when
+several cards are waiting). Two Flagsmith flags work as kill switches: `agent_write_actions` turns off all its write
+actions and proposals, and `agent_ship_proposals` turns off only the ship and undo proposals.
+
+**What it does**
+
+- **Reads** products, tests, results and comments (plus plan, wallet and profile). The decision numbers are
+  Flagsmith's experiment results: chance to beat the control, identities per card and the sample-ratio check. Swipe,
+  yes and waitlist counts come from PitchSwipe's own logs.
+- **Proposes actions.** Each sits behind an approval card that code builds, naming the target and its main values:
+  - create or update a product;
+  - draft, publish or archive a test;
+  - invite or remove a co-founder;
+  - set or remove a website.
+
+  `publish_test` runs the publish path described above: it creates the Flagsmith flag and experiment and starts it. If
+  a Flagsmith call fails, the test goes live on a local split instead.
+
+  The server signs each approval request (the tool, the call id and the exact input). It runs the action only when
+  the browser sends back an approval for that signed request, so the model cannot approve its own call.
+- **`propose_ship`** reads Flagsmith's latest experiment results each time it runs, with no PitchSwipe cache.
+  Flagsmith recomputes them at most every 5 minutes. It uses the same review logic as the review sheet that the "Test
+  decided" card opens (`getReview`), with read-only deps: no Flagsmith admin port and no `watchedAt` stamp. The card
+  shows:
+  - the winner and swipers per card;
+  - Flagsmith's chance to beat the control, and lift with its credible interval, each only when Flagsmith reported it;
+  - the sample-ratio result once the check has run;
+  - what the ship will change.
+
+  Inside Ask PitchSwipe, only the card's **Approve and ship** click calls `POST /api/decks/{id}/ship` with
+  `approve: true`. The founder's own review sheet calls the same route. Before it saves a ship record or touches the
+  experiment or flag, the server still requires `approve === true`, re-reads Flagsmith's results and re-applies the
+  decided rule. It refuses if the winner changed. If the test is not decided, the card says why, from the rule's own
+  inputs.
+- **`propose_undo`** reads the ship record (not Flagsmith) and shows an **Undo ship** card. Inside Ask PitchSwipe,
+  only that card's click calls `POST /api/decks/{id}/ship/undo`, which checks that the test is still shipped.
+- **"Ask PitchSwipe to review"** is a button on the "Test decided" card. It opens the chat and sends a review request
+  for that test, which the agent is told to answer with `propose_ship`.
+
+Code: [`src/features/ask/server/propose.ts`](src/features/ask/server/propose.ts),
+[`src/features/ask/ui/proposal-card.tsx`](src/features/ask/ui/proposal-card.tsx),
+[`src/features/ask/server/registry.ts`](src/features/ask/server/registry.ts).
+
+**Kill switches in Flagsmith**
+([`src/features/ask/server/agent-flags.ts`](src/features/ask/server/agent-flags.ts))
+
+| Flag | When off |
+| --- | --- |
+| `agent_write_actions` | The chat loses every action tool, including the proposals, and its prompt tells it to say it is in read-only mode when asked for a change. An action card already on screen is refused when clicked. A ship or undo card already on screen still works, because the ship and undo routes do not read the agent flags. |
+| `agent_ship_proposals` | `propose_ship` and `propose_undo` are removed. The other actions stay. |
+
+- Both flags fail closed: if Flagsmith can't be read (an error, a 3 s timeout or no config), the agent is read-only.
+- A good read is cached for 60 s on each server instance, and a failed read for 10 s.
+- Each chat action re-reads the flags fresh right before it runs. Proposals use the cached read.
+- To create or toggle the flags, run
+  `node --env-file=.env.local --import ./scripts/register-ts.mjs scripts/flagsmith-agent-flags.mjs [--set agent_write_actions=off] --yes`,
+  using the env file that holds your Flagsmith admin key. Without `--yes` it is a dry run.
+
+**Audit log and Agent activity page**
+([`src/features/agent-activity/`](src/features/agent-activity))
+
+- Every action approval request is a row in the `agentActions` collection. So is every ship or undo card that can
+  ship or undo. Logging is best effort: a failed log write never blocks the action.
+- A later answer on the same card gets its own row.
+- Each row records:
+  - the user;
+  - the test, for tools that act on one;
+  - the tool and its arguments (secret-looking keys dropped, long values cut);
+  - the status (proposed, approved or rejected) and the approval time;
+  - the total time and the result;
+  - the Flagsmith calls the approved step made, recorded where `FlagsmithAdmin` and the Flagsmith client make their
+    requests (method, endpoint with keys redacted, HTTP status, ms). Up to 50 are listed, and any more are counted.
+- Each watcher run (the cron calls it every 5 minutes) is a row in `watcherRuns`.
+- **Settings → Agent activity** is open to any signed-in, verified user, and each user sees only their own rows. It
+  shows:
+  - totals over the newest 100 rows: proposed, approved, rejected, Flagsmith calls, and the median time from approval
+    to done;
+  - the watcher's checks in the last 24 hours;
+  - measured lines: `publish_test: N Flagsmith calls in X s after one approval`, and decided-to-shipped time.
+- There are no estimates and no "minutes saved".
+- Deleting an account deletes the user's `agentActions` rows.
+
+### Verified on the live site
+
+All checks ran on 30 Nov 2026, signed in as the founder of the demo products. Checks a) to c) ran after `ba37850` was
+deployed, and the Agent activity page in d) was read after `fd30786`.
+
+**a) Publish through the agent**
+
+1. I asked Ask PitchSwipe to draft a headline test for Study Group Live with two versions, and approved its
+   **Save draft** card.
+2. The founder finished the draft in the test editor: question, answers, and the locked description and reward.
+3. I asked the agent to publish the draft and approved **Publish test**. The first approval was refused because the
+   draft had no locked price yet, and the agent quoted that error.
+4. The price was added in the editor, and the second approval published the test.
+5. I read it back from the Flagsmith Admin API: flag `deck_study-group-live-headline-e29d` (feature 310456) exists,
+   and experiment 3103 has status `running`, started at 02:24:40 UTC.
+
+Agent activity logged it as `publish_test: 7 Flagsmith calls in 5.2 s after one approval`.
+
+**b) Ship and undo proposals: nothing ships before the click**
+
+- No test was decided and still unshipped ([`b0-no-decided-test.txt`](docs/track2/b0-no-decided-test.txt)), so the
+  decided ship card could not be shown live.
+- **`propose_ship` on an undecided test.** The test was an older live Study Group Live headline test (flag
+  `deck_study-group-live-headline-a6b4`, three versions, 96 valid swipers), not the one published in a).
+  - The card said why it can't ship: Flagsmith had not reported a chance to beat the control yet, and versions A, B
+    and C need 14, 13 and 27 more swipers.
+  - Afterwards the test was still live with no ship record. Its flag's challenger weights were still 0/0, so there
+    was no 100% rollout.
+- **`propose_undo` on the shipped Mess Menu Daily headline test.**
+  - It showed the approval card. I clicked **Not now**, and the proposal was logged as rejected.
+  - The flag still serves the shipped version to 100% (option 38866, with its text as the flag's value).
+
+**c) Kill switch**
+
+1. I switched `agent_write_actions` off with the script (its output was not saved to `docs/track2/`).
+2. After the 60 s cache, I asked the agent to create a product. It answered: "Ask PitchSwipe is in read-only mode
+   right now, so I can't create a product for you". No card appeared, and no product was created.
+3. I switched the flag back on.
+
+**d) Agent activity page**
+
+After the checks, the page showed:
+
+| Measure | Value |
+| --- | --- |
+| Proposed | 4 |
+| Approved | 3 |
+| Rejected | 1 |
+| Flagsmith calls | 7 |
+| Median from approval to done | 891 ms, over 3 finished actions |
+| Watcher | Checked 22 tests in the last 24 hours (71 checks). 4 runs were logged since the run log started at 02:25 UTC. |
+| `publish_test` | 7 Flagsmith calls in 5.2 s after one approval |
+| Mess Menu Daily headline test | Decided to shipped in 26 min |
+
+The three approved rows are the draft, the refused publish and the successful publish. The rejected row is the
+undo card dismissed with **Not now**.
+
+| | |
+| --- | --- |
+| ![Publish approval card](docs/track2/a3-publish-approval.png) | ![Published after approval](docs/track2/a4-published.png) |
+| a) The publish approval card | a) Published after the click |
+| ![propose_ship on an undecided test](docs/track2/b1-propose-ship-not-decided.png) | ![Undo approval card](docs/track2/b2-undo-approval-card.png) |
+| b) `propose_ship` on an undecided test | b) The undo approval card (name hidden) |
+| ![Read-only refusal](docs/track2/c1-read-only-refusal.png) | ![Agent activity](docs/track2/d1-agent-activity.png) |
+| c) `agent_write_actions` off | d) Agent activity (name hidden) |
+
+Trimmed read-backs from Flagsmith and the database, and the Agent activity page text, are in
+[`docs/track2/`](docs/track2).
+
+### Not verified, or not built
+
+**Not shown live**
+
+- **The decided Approve and ship card, and the "Ask PitchSwipe to review" button**: no test was decided and still
+  unshipped during the checks.
+  - Unit tests ([`propose.test.ts`](src/features/ask/tests/propose.test.ts)) cover the server-side proposal, the
+    requests the card's clicks send, and how the review prompt is routed.
+  - The card and button components themselves are not tested.
+- **Undo ship from the card**: only **Not now** was clicked live. The **Undo ship** click is covered by unit tests
+  only.
+- **Other actions**: only drafting and publishing a test were approved live. These were not run live:
+  - create or update a product (creating one was only seen refused in read-only mode);
+  - archive a test;
+  - invite or remove a co-founder;
+  - set or remove a website.
+- **Rejections**: only **Not now** on an undo card was checked live. **Not now** on a ship card and **Cancel** on an
+  action card are covered by unit tests only.
+
+**Switches and safety checks covered by unit tests only**
+
+- `agent_ship_proposals` was never switched off live.
+- Clicking an approval card that was already on screen when `agent_write_actions` went off was not tried live.
+- Fail closed was not checked live: Flagsmith was never made unreadable.
+- A forged or replayed approval was not tried live.
+- Key redaction: the stored endpoints and arguments were not inspected live.
+
+**Other gaps**
+
+- **Account deletion** was not run live. Only a test of the route's source text checks the deletion of the user's
+  `agentActions` rows.
+- **Agent activity access** was not checked with a swiper account.
+- **Flag script**: only the `--yes` writes were run live.
+- **Audit rows**: a `propose_ship` or `propose_undo` that cannot ship or undo, like the undecided test in b), writes
+  no row. The Proposed total leaves it out.
+- **One failed reply**: "Can you propose undoing the Mess Menu Daily headline ship?" got "Could not answer that." once.
+  The same request with the test id worked. The cause was not found.
+- **Agent drafts** need the founder to finish them in the editor before they can be published. A draft made from
+  versions holds only those versions, and no agent action can fill in the swipe question, the answers or the other
+  locked fields, such as the price.
+- **Kill switch timing** was not measured live. On each server instance, the chat's tool list follows a flag change
+  within about a minute.
+- **The optional read-only Flagsmith MCP server** was not built.
 
 ## Download
 

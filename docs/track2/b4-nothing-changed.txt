@@ -1,0 +1,13 @@
+  status: 'live',
+  flagName: 'deck_study-group-live-headline-a6b4',
+  flagName: 'deck_study-group-live-headline-a6b4',
+  controlValue: 'Study with five others, every evening.',
+  variants: [ { option: 38899, weight: 0 }, { option: 38898, weight: 0 } ]
+
+  status: 'shipped',
+  flagName: 'deck_mess-menu-daily-headline-cf2d',
+  flagName: 'deck_mess-menu-daily-headline-cf2d',
+  controlValue: 'Rate the meal, get it fixed.',
+  variants: [ { option: 38867, weight: 0 }, { option: 38866, weight: 100 } ]
+
+ship record for 6b0b9068: none

@@ -1,0 +1,23 @@
+deck {
+  status: 'live',
+  variable: 'headline',
+  flagName: 'deck_study-group-live-headline-e29d',
+  experimentId: '3103',
+  publishedAt: null,
+  flagsmithError: null,
+  cards: undefined
+}
+flag {
+  flagName: 'deck_study-group-live-headline-e29d',
+  featureId: 310456,
+  enabled: true,
+  controlValue: 'Study with a live group every evening',
+  variants: [ { option: 40637, weight: 0 } ]
+}
+experiment {
+  id: '3103',
+  status: 'running',
+  name: 'deck_study-group-live-headline-e29d experiment',
+  started: '2026-11-30T02:24:40.196943Z',
+  created: '2026-11-30T02:24:39.581203Z'
+}
