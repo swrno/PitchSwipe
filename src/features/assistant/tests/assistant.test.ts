@@ -1,6 +1,9 @@
 // Run: npm test -- assistant
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { sampleFlagsmithResults } from "@/shared/lib/testing/sample-deck";
 import type { FlagsmithExperimentResults } from "@/types";
@@ -430,5 +433,39 @@ describe("watcher quota guard (needsCheck)", () => {
   });
   it("starts again when a new swipe arrives", () => {
     assert.equal(needsCheck(at(60), at(31)), true);
+  });
+});
+
+/* Static checks ------------------------------------------------------------------------------------------------------------- */
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+const read = (rel: string) => readFileSync(path.join(ROOT, rel), "utf8");
+
+describe("review sheet insight label", () => {
+  it("the ship dialog labels the line Insight, not AI insight", () => {
+    const dialog = read("src/features/assistant/ui/ship-dialog.tsx");
+    assert.match(dialog, /<strong>Insight:<\/strong> \{view\.insight\}/);
+    assert.doesNotMatch(dialog, /AI insight/i);
+  });
+
+  it("the Ask PitchSwipe ship and undo cards never call it an AI insight", () => {
+    assert.doesNotMatch(read("src/features/ask/ui/proposal-card.tsx"), /AI insight/i);
+  });
+
+  it("the line stays code-written: the Who swiped template bodies, with no model call", () => {
+    const server = read("src/features/assistant/server/server.ts");
+    const start = server.indexOf("async function insightFor(");
+    assert.ok(start >= 0, "insightFor exists");
+    const end = server.indexOf("\n}\n", start);
+    assert.ok(end > start, "insightFor end found");
+    const body = server.slice(start, end);
+    assert.match(body, /whoSwiped|\.insight\?\.body/);
+    assert.doesNotMatch(body, /@\/shared\/lib\/ai|from "ai"|import\("ai"\)|generateText|streamText/, "no AI call in insightFor");
+    // Every file the line passes through: loadResults -> buildResultsPayload -> the Who swiped templates.
+    for (const file of ["src/features/results/insights.ts", "src/features/results/payload.ts", "src/features/results/server/load.ts"]) {
+      for (const m of read(file).matchAll(/(?:from\s+|import\()\s*["']([^"']+)["']/g)) {
+        assert.doesNotMatch(m[1], /^ai$|@ai-sdk|anthropic|groq|\/ai(\/|$)/, `${file} imports ${m[1]}`);
+      }
+    }
   });
 });
