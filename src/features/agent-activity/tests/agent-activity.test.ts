@@ -35,6 +35,7 @@ import {
   SERVER_ERROR_TEXT,
   toolLabel,
   watcherRunRow,
+  watcherRunsLine,
   MAX_ARGS_CHARS,
 } from "../rules";
 import { createMemoryAgentActivityStore, getAgentActivityStore, type AgentActivityStore } from "../server/store";
@@ -75,13 +76,13 @@ function brokenStore(): AgentActivityStore {
   const fail = async () => {
     throw new Error("mongo down");
   };
-  return { propose: fail, reject: fail, approveCall: fail, markRefused: fail, claim: fail, followUp: fail, finish: fail, list: fail, addWatcherRun: fail, countWatcherRuns: fail, countChecks: fail, listShipEvents: fail };
+  return { propose: fail, reject: fail, approveCall: fail, markRefused: fail, claim: fail, followUp: fail, finish: fail, list: fail, addWatcherRun: fail, countWatcherRuns: fail, firstWatcherRunAt: fail, countChecks: fail, listShipEvents: fail };
 }
 
 /** A store that fails the test if anything touches it. */
 function untouchable(): AgentActivityStore {
   const never = async () => assert.fail("the audit store must not be touched");
-  return { propose: never, reject: never, approveCall: never, markRefused: never, claim: never, followUp: never, finish: never, list: never, addWatcherRun: never, countWatcherRuns: never, countChecks: never, listShipEvents: never };
+  return { propose: never, reject: never, approveCall: never, markRefused: never, claim: never, followUp: never, finish: never, list: never, addWatcherRun: never, countWatcherRuns: never, firstWatcherRunAt: never, countChecks: never, listShipEvents: never };
 }
 
 /* Rules ------------------------------------------------------------------------------------------------------------ */
@@ -701,7 +702,7 @@ describe("loadAgentActivity (GET /api/agent-actions)", () => {
       ["propose_ship", "approved", "Voice Khata Headline test"],
     ]);
     assert.deepEqual(view.totals, { proposed: 2, approved: 1, rejected: 1, open: 0, flagsmithCalls: 0, medianTotalMs: 700, timed: 1 });
-    assert.deepEqual(view.watcher, { runs24h: 1, checks24h: 3, testsChecked24h: 2 }, "the founder's own tests, in the last 24 hours");
+    assert.deepEqual(view.watcher, { runs24h: 1, logStartedAt: new Date(NOW.getTime() - DAY_MS - 60_000).toISOString(), checks24h: 3, testsChecked24h: 2 }, "the founder's own tests, in the last 24 hours");
     assert.deepEqual([view.limit, view.readAt], [ACTIVITY_LIMIT, NOW.toISOString()]);
   });
 
@@ -731,7 +732,37 @@ describe("loadAgentActivity (GET /api/agent-actions)", () => {
     assert.equal(view.actions.length, ACTIVITY_LIMIT);
     assert.ok(view.actions.every((r) => r.userId === ME));
     assert.equal(view.totals.proposed, ACTIVITY_LIMIT);
-    assert.deepEqual(view.watcher, { runs24h: 0, checks24h: 0, testsChecked24h: 0 });
+    assert.deepEqual(view.watcher, { runs24h: 0, logStartedAt: null, checks24h: 0, testsChecked24h: 0 });
+  });
+});
+
+describe("watcher runs sentence", () => {
+  const now = "2026-11-30T10:00:00.000Z";
+  const at = (iso: string | null) => (iso ? `at ${iso.slice(11, 16)}` : null);
+  it("says when nothing is logged yet", () => {
+    assert.equal(watcherRunsLine(0, null, now, at), "No watcher run is logged yet.");
+  });
+  it("does not claim a full day when the run log started inside the last 24 hours", () => {
+    const line = watcherRunsLine(2, "2026-11-30T02:25:01.000Z", now, at);
+    assert.equal(line, "2 runs logged since the run log started (at 02:25).");
+    assert.ok(!/24 hours/.test(line));
+  });
+  it("counts the last 24 hours once the log is older than that", () => {
+    assert.equal(watcherRunsLine(288, "2026-11-28T09:00:00.000Z", now, at), "It ran 288 times in the last 24 hours.");
+    assert.equal(watcherRunsLine(1, "2026-11-28T09:00:00.000Z", now, at), "It ran 1 time in the last 24 hours.");
+  });
+  it("the memory store reports the oldest logged run", async () => {
+    const mem = createMemoryAgentActivityStore();
+    assert.equal(await mem.firstWatcherRunAt(), null);
+    const run = (startedAt: string) => ({ startedAt, finishedAt: startedAt, ms: 0, decks: 0, checked: 0, decided: 0, errors: 0, failed: false });
+    await mem.addWatcherRun(run("2026-11-30T09:00:00.000Z"));
+    await mem.addWatcherRun(run("2026-11-30T08:00:00.000Z"));
+    assert.equal(await mem.firstWatcherRunAt(), "2026-11-30T08:00:00.000Z");
+  });
+  it("the screen uses the sentence, not a fixed 24-hour claim", () => {
+    const screen = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "ui", "agent-activity-screen.tsx"), "utf8");
+    assert.match(screen, /watcherRunsLine\(watcher\.runs24h, watcher\.logStartedAt/);
+    assert.ok(!/It ran \{plural/.test(screen));
   });
 });
 

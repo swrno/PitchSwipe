@@ -74,6 +74,9 @@ export interface AgentTotals {
 export interface WatcherStats {
   /** Watcher runs that started in the last 24 hours (all tests, the watcher is one job). */
   runs24h: number;
+  /** When the first logged watcher run started (null: none logged yet). Runs before it were never logged, so a count
+   * over a window that starts earlier would be short. */
+  logStartedAt: string | null;
   /** "checked" events for the founder's own and co-founded tests in the last 24 hours. */
   checks24h: number;
   /** Distinct tests among those checks. */

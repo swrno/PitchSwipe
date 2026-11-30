@@ -57,6 +57,25 @@ describe("approval requests write a proposed row", () => {
     assert.ok(rows[0].proposedAt);
   });
 
+  it("publish_test and archive_test record the test they act on; the card's preview does not carry it", async () => {
+    const owner = "o-deck-id";
+    const made = await svc.createProduct(owner, { name: "Deck Id Co", industry: "Food", targetUsers: [] });
+    assert.ok(made.ok);
+    const draft = await svc.createDeck(owner, { productId: made.value.id, variable: "headline", cards: [{ variantKey: "A", value: "One" }, { variantKey: "B", value: "Two" }] });
+    assert.ok(draft.ok);
+    const audit = createMemoryAgentActivityStore();
+    const approval = reg.buildToolApproval(actor(owner), ON, audit) as unknown as Record<string, Approval>;
+    const asked = await approval.publish_test({ test: draft.value._id }, { toolCallId: "call-publish" });
+    assert.equal(asked.type, "user-approval");
+    assert.equal(JSON.parse(asked.reason ?? "{}").deckId, undefined, "the preview shown on the card has no deck id");
+    const archived = await approval.archive_test({ test: draft.value._id }, { toolCallId: "call-archive" });
+    assert.equal(archived.type, "user-approval");
+    assert.deepEqual(audit.rows().map((r) => [r.tool, r.deckId]), [["publish_test", draft.value._id], ["archive_test", draft.value._id]]);
+    const product = await approval.create_product({ name: "No Deck", industry: "Food" }, { toolCallId: "call-product" });
+    assert.equal(product.type, "user-approval");
+    assert.equal(audit.rows().find((r) => r.tool === "create_product")?.deckId, null, "an action on no test records none");
+  });
+
   it("writes nothing for a denied call: read-only mode, or a preview that fails", async () => {
     const audit = createMemoryAgentActivityStore();
     const off = reg.buildToolApproval(actor("o-denied"), READ_ONLY, audit) as unknown as Record<string, Approval>;

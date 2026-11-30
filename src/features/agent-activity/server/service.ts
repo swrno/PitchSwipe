@@ -25,7 +25,12 @@ export interface ActivityDeps {
 export async function loadAgentActivity(deps: ActivityDeps, userId: string): Promise<AgentActivityView> {
   const now = deps.now?.() ?? new Date();
   const since = new Date(now.getTime() - DAY_MS);
-  const [rows, tests, runs24h] = await Promise.all([deps.store.list(userId, ACTIVITY_LIMIT), deps.tests(userId), deps.store.countWatcherRuns(since)]);
+  const [rows, tests, runs24h, logStartedAt] = await Promise.all([
+    deps.store.list(userId, ACTIVITY_LIMIT),
+    deps.tests(userId),
+    deps.store.countWatcherRuns(since),
+    deps.store.firstWatcherRunAt(),
+  ]);
   const deckIds = tests.map((t) => t.id);
   const [checks, shipEvents] = await Promise.all([deps.store.countChecks(deckIds, since), deps.store.listShipEvents(deckIds)]);
   const labels = new Map(tests.map((t) => [t.id, t.label]));
@@ -37,7 +42,7 @@ export async function loadAgentActivity(deps: ActivityDeps, userId: string): Pro
   return {
     actions,
     totals: agentTotals(actions),
-    watcher: { runs24h, checks24h: checks.checks, testsChecked24h: checks.tests },
+    watcher: { runs24h, logStartedAt, checks24h: checks.checks, testsChecked24h: checks.tests },
     measured: measuredView({ actions, events: shipEvents, names: new Map(tests.map((t) => [t.id, testName(t)])) }),
     limit: ACTIVITY_LIMIT,
     readAt: now.toISOString(),

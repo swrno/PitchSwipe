@@ -10,7 +10,7 @@ import { plural } from "@/shared/lib/plural";
 import { cn } from "@/shared/lib/utils";
 
 import { actionsScopeNote, cardShipLine, decidedToShippedLine, MEASURED_NOTE, nothingMeasured, publishLine, publishMedianLine } from "../measures";
-import { actionMeta, argLines, callCountOf, formatMs, STATUS_LABELS, toolLabel } from "../rules";
+import { actionMeta, argLines, callCountOf, formatMs, STATUS_LABELS, toolLabel, watcherRunsLine } from "../rules";
 import type { AgentActionView, AgentActivityView, MeasuredView } from "../types";
 import { fetchAgentActivity } from "./api";
 
@@ -79,7 +79,7 @@ export function AgentActivityScreen() {
           {watcher.checks24h !== watcher.testsChecked24h ? ` (${plural(watcher.checks24h, "check")})` : ""}.
         </p>
         <p className="text-sm text-muted-foreground">
-          It ran {plural(watcher.runs24h, "time")} in the last 24 hours. It only reads Flagsmith and tells you when a test is decided; it never ships.
+          {watcherRunsLine(watcher.runs24h, watcher.logStartedAt, view.readAt, when)} It only reads Flagsmith and tells you when a test is decided; it never ships.
         </p>
       </Card>
 

@@ -83,6 +83,8 @@ export interface AgentActivityStore {
   addWatcherRun(row: WatcherRunRow): Promise<void>;
   /** Watcher runs that started at or after `since`. */
   countWatcherRuns(since: Date): Promise<number>;
+  /** When the oldest logged watcher run started, or null when none is logged. */
+  firstWatcherRunAt(): Promise<string | null>;
   /** "checked" assistant events for these decks since `since`: how many, and on how many distinct decks. */
   countChecks(deckIds: readonly string[], since: Date): Promise<{ checks: number; tests: number }>;
   /** Every "decided", "shipped" and "undone" assistant event of these decks, oldest first (the decided-to-shipped measure). */
@@ -218,6 +220,10 @@ export function createMemoryAgentActivityStore(seed: { events?: MemoryCheckEvent
     },
     async countWatcherRuns(since) {
       return runs.filter((r) => Date.parse(r.startedAt) >= since.getTime()).length;
+    },
+    async firstWatcherRunAt() {
+      const times = runs.map((r) => Date.parse(r.startedAt)).filter(Number.isFinite);
+      return times.length ? new Date(Math.min(...times)).toISOString() : null;
     },
     async countChecks(deckIds, since) {
       const hits = events.filter((e) => e.type === "checked" && deckIds.includes(e.deckId) && Date.parse(e.at) >= since.getTime());
@@ -436,6 +442,12 @@ export function createMongoAgentActivityStore(): AgentActivityStore {
     async countWatcherRuns(since) {
       const { WatcherRun } = await load();
       return WatcherRun.countDocuments({ startedAt: { $gte: since } });
+    },
+    async firstWatcherRunAt() {
+      const { WatcherRun } = await load();
+      const first = (await WatcherRun.findOne({}).sort({ startedAt: 1 }).select("startedAt").lean()) as { startedAt?: Date | string } | null;
+      const at = first?.startedAt ? new Date(first.startedAt) : null;
+      return at && Number.isFinite(at.getTime()) ? at.toISOString() : null;
     },
     async countChecks(deckIds, since) {
       const { AssistantEvent, isId, ObjectId } = await load();
