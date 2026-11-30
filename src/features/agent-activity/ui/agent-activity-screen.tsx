@@ -9,8 +9,9 @@ import { AgentActivitySkeleton } from "@/shared/ui/page-skeletons";
 import { plural } from "@/shared/lib/plural";
 import { cn } from "@/shared/lib/utils";
 
+import { actionsScopeNote, cardShipLine, decidedToShippedLine, MEASURED_NOTE, nothingMeasured, publishLine, publishMedianLine } from "../measures";
 import { actionMeta, argLines, callCountOf, formatMs, STATUS_LABELS, toolLabel } from "../rules";
-import type { AgentActionView, AgentActivityView } from "../types";
+import type { AgentActionView, AgentActivityView, MeasuredView } from "../types";
 import { fetchAgentActivity } from "./api";
 
 /**
@@ -82,6 +83,8 @@ export function AgentActivityScreen() {
         </p>
       </Card>
 
+      {nothingMeasured(view.measured) ? null : <Measured m={view.measured} scope={actionsScopeNote(actions.length, view.limit)} />}
+
       {actions.length === 0 ? (
         <section className="rounded-xl border border-border bg-card p-8 text-center">
           <IconTile icon="agentActivity" className="mx-auto mb-3" />
@@ -109,6 +112,66 @@ function Stat({ label, value, accent, hint }: { label: string; value: number | s
       <p className={cn("tnum mt-1 text-xl font-semibold", accent && "text-accent")}>{typeof value === "number" ? value.toLocaleString("en-IN") : value}</p>
       {hint ? <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p> : null}
     </Card>
+  );
+}
+
+/**
+ * Times and counts read from the logs: each successful publish from chat, each test's decided-to-shipped time, and
+ * each ship approved on Ask PitchSwipe's card. A measure without data is not shown. `scope` says when the publishes and
+ * card ships cover only the newest actions (decided to shipped reads every event).
+ */
+function Measured({ m, scope }: { m: MeasuredView; scope: string | null }) {
+  return (
+    <Card className="space-y-4 p-4">
+      <div className="space-y-0.5">
+        <h2 className="font-semibold">
+          <IconLabel icon="measured">Measured</IconLabel>
+        </h2>
+        <p className="text-sm text-muted-foreground">{MEASURED_NOTE}</p>
+      </div>
+      {m.publishes.length ? (
+        <MeasureGroup title="Tests published from Ask PitchSwipe" footer={m.publishMedian ? publishMedianLine(m.publishMedian) : null} note={scope}>
+          {m.publishes.map((p) => (
+            <MeasureItem key={p.id} line={publishLine(p)} meta={[when(p.at) && `Approved ${when(p.at)}`]} />
+          ))}
+        </MeasureGroup>
+      ) : null}
+      {m.decidedToShipped.length ? (
+        <MeasureGroup title="Decided to shipped">
+          {m.decidedToShipped.map((d) => (
+            <MeasureItem key={d.deckId} line={decidedToShippedLine(d)} meta={[when(d.decidedAt) && `Decided ${when(d.decidedAt)}`, when(d.shippedAt) && `Shipped ${when(d.shippedAt)}`]} />
+          ))}
+        </MeasureGroup>
+      ) : null}
+      {m.cardShips.length ? (
+        <MeasureGroup title="Ships approved on Ask PitchSwipe's card" note={scope}>
+          {m.cardShips.map((c) => (
+            <MeasureItem key={c.id} line={cardShipLine(c)} meta={[when(c.at) && `Approved ${when(c.at)}`]} />
+          ))}
+        </MeasureGroup>
+      ) : null}
+    </Card>
+  );
+}
+
+function MeasureGroup({ title, footer, note, children }: { title: string; footer?: string | null; note?: string | null; children: React.ReactNode }) {
+  return (
+    <section aria-label={title} className="space-y-1.5">
+      <h3 className="text-sm font-semibold text-muted-foreground">{title}</h3>
+      <ul className="space-y-1.5">{children}</ul>
+      {footer ? <p className="tnum text-sm font-medium">{footer}</p> : null}
+      {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
+    </section>
+  );
+}
+
+function MeasureItem({ line, meta }: { line: string; meta: (string | null)[] }) {
+  const parts = meta.filter((part): part is string => !!part);
+  return (
+    <li>
+      <p className="tnum break-words text-sm">{line}</p>
+      {parts.length ? <p className="tnum text-xs text-muted-foreground">{parts.join(" · ")}</p> : null}
+    </li>
   );
 }
 

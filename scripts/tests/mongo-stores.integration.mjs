@@ -508,6 +508,37 @@ describe("Mongo stores (integration)", { skip }, () => {
     assert.ok(indexes.some((i) => JSON.stringify(i.key) === JSON.stringify({ deckId: 1, type: 1, createdAt: -1 })), "the check count's index exists");
   });
 
+  it("agent activity: decided, shipped and undone events for the decided-to-shipped measure", { timeout: 60_000 }, async () => {
+    const audit = createMongoAgentActivityStore();
+    const d1 = new mongoose.Types.ObjectId();
+    const d2 = new mongoose.Types.ObjectId();
+    const elsewhere = new mongoose.Types.ObjectId();
+    const t0 = new Date("2026-11-30T08:00:00Z");
+    const later = (min) => new Date(t0.getTime() + min * 60_000);
+    const event = (deckId, type, createdAt) => ({ deckId, type, createdAt, chanceBest: [], swipers: 0, checksPassed: true });
+    await AssistantEvent.collection.insertMany([
+      event(d1, "shipped", later(26)),
+      event(d1, "checked", later(1)),
+      event(d1, "decided", later(0)),
+      event(d1, "approved", later(26)),
+      event(d2, "decided", later(5)),
+      event(d2, "undone", later(40)),
+      event(elsewhere, "decided", later(2)),
+    ]);
+    const rows = await audit.listShipEvents([String(d1), String(d2), "not-an-id"]);
+    assert.deepEqual(
+      rows.map((r) => [r.deckId, r.type, r.at]),
+      [
+        [String(d1), "decided", later(0).toISOString()],
+        [String(d2), "decided", later(5).toISOString()],
+        [String(d1), "shipped", later(26).toISOString()],
+        [String(d2), "undone", later(40).toISOString()],
+      ],
+      "only these decks' decided, shipped and undone events, oldest first",
+    );
+    assert.deepEqual(await audit.listShipEvents([]), []);
+  });
+
   // Runs last: every store call above has run by now. Mongoose reports deprecated options (such as `new: true` on
   // findOneAndUpdate) through process warnings with code MONGOOSE.
   it("no Mongoose deprecation warnings during the run", async () => {

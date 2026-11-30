@@ -7,7 +7,8 @@
  * "approved" or "rejected", each once. A later answer to the same ship or undo card (Approve after "Not now", or a
  * retry after a failed try) never rewrites that row: it gets a row of its own (followUp) that points back to it.
  */
-import type { AgentActionResult, AgentActionRow, FlagsmithCallView, WatcherRunRow } from "../types";
+import { isShipEventType, SHIP_EVENT_TYPES } from "../measures";
+import type { AgentActionResult, AgentActionRow, FlagsmithCallView, ShipEventRow, ShipEventType, WatcherRunRow } from "../types";
 
 export interface NewProposal {
   userId: string;
@@ -84,6 +85,8 @@ export interface AgentActivityStore {
   countWatcherRuns(since: Date): Promise<number>;
   /** "checked" assistant events for these decks since `since`: how many, and on how many distinct decks. */
   countChecks(deckIds: readonly string[], since: Date): Promise<{ checks: number; tests: number }>;
+  /** Every "decided", "shipped" and "undone" assistant event of these decks, oldest first (the decided-to-shipped measure). */
+  listShipEvents(deckIds: readonly string[]): Promise<ShipEventRow[]>;
 }
 
 /* Memory (tests) ------------------------------------------------------------------------------------------------ */
@@ -106,7 +109,7 @@ function sameCard(r: AgentActionRow, click: CardClick): boolean {
   return click.winnerKey === undefined || r.args.winnerKey === click.winnerKey;
 }
 
-/** In-memory store. `events` stands in for assistantEvents (what countChecks reads). */
+/** In-memory store. `events` stands in for assistantEvents (what countChecks and listShipEvents read). */
 export function createMemoryAgentActivityStore(seed: { events?: MemoryCheckEvent[] } = {}): MemoryAgentActivityStore {
   const rows: AgentActionRow[] = [];
   const runs: WatcherRunRow[] = [];
@@ -219,6 +222,12 @@ export function createMemoryAgentActivityStore(seed: { events?: MemoryCheckEvent
     async countChecks(deckIds, since) {
       const hits = events.filter((e) => e.type === "checked" && deckIds.includes(e.deckId) && Date.parse(e.at) >= since.getTime());
       return { checks: hits.length, tests: new Set(hits.map((e) => e.deckId)).size };
+    },
+    async listShipEvents(deckIds) {
+      return events
+        .filter((e) => deckIds.includes(e.deckId) && isShipEventType(e.type))
+        .map((e) => ({ deckId: e.deckId, type: e.type as ShipEventType, at: e.at }))
+        .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     },
     rows: () => rows.map((r) => structuredClone(r)),
     runs: () => runs.map((r) => structuredClone(r)),
@@ -437,6 +446,19 @@ export function createMongoAgentActivityStore(): AgentActivityStore {
         { $group: { _id: "$deckId", n: { $sum: 1 } } },
       ])) as { _id: unknown; n: number }[];
       return { checks: groups.reduce((sum, g) => sum + g.n, 0), tests: groups.length };
+    },
+    async listShipEvents(deckIds) {
+      const { AssistantEvent, isId, ObjectId } = await load();
+      const ids = deckIds.filter((id) => isId(id)).map((id) => new ObjectId(id));
+      if (!ids.length) return [];
+      // Few rows per test: the watcher writes "decided" only when it raises an alert, and a ship or an undo one each.
+      const docs = (await AssistantEvent.find({ deckId: { $in: ids }, type: { $in: [...SHIP_EVENT_TYPES] } }, { deckId: 1, type: 1, createdAt: 1 })
+        .sort({ createdAt: 1 })
+        .lean()) as unknown as Doc[];
+      return docs.flatMap((d) => {
+        const at = iso(d.createdAt);
+        return at && isShipEventType(d.type) ? [{ deckId: String(d.deckId), type: d.type, at }] : [];
+      });
     },
   };
 }

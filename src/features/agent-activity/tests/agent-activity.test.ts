@@ -75,13 +75,13 @@ function brokenStore(): AgentActivityStore {
   const fail = async () => {
     throw new Error("mongo down");
   };
-  return { propose: fail, reject: fail, approveCall: fail, markRefused: fail, claim: fail, followUp: fail, finish: fail, list: fail, addWatcherRun: fail, countWatcherRuns: fail, countChecks: fail };
+  return { propose: fail, reject: fail, approveCall: fail, markRefused: fail, claim: fail, followUp: fail, finish: fail, list: fail, addWatcherRun: fail, countWatcherRuns: fail, countChecks: fail, listShipEvents: fail };
 }
 
 /** A store that fails the test if anything touches it. */
 function untouchable(): AgentActivityStore {
   const never = async () => assert.fail("the audit store must not be touched");
-  return { propose: never, reject: never, approveCall: never, markRefused: never, claim: never, followUp: never, finish: never, list: never, addWatcherRun: never, countWatcherRuns: never, countChecks: never };
+  return { propose: never, reject: never, approveCall: never, markRefused: never, claim: never, followUp: never, finish: never, list: never, addWatcherRun: never, countWatcherRuns: never, countChecks: never, listShipEvents: never };
 }
 
 /* Rules ------------------------------------------------------------------------------------------------------------ */

@@ -28,6 +28,7 @@ export const ICONS = {
   appearance: Palette,
   plan: CreditCard,
   agentActivity: Bot,
+  measured: Clock,
   newTest: Sparkles,
   results: BarChart3,
   whoSwiped: Users,

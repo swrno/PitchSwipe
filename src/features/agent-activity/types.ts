@@ -80,12 +80,84 @@ export interface WatcherStats {
   testsChecked24h: number;
 }
 
+/* Measured --------------------------------------------------------------------------------------------------------- */
+
+/** The assistantEvents types the decided-to-shipped measure reads. */
+export type ShipEventType = "decided" | "shipped" | "undone";
+
+/** One "decided", "shipped" or "undone" assistant event of a test, as the store returns it. */
+export interface ShipEventRow {
+  deckId: string;
+  type: ShipEventType;
+  /** The event's createdAt (ISO). */
+  at: string;
+}
+
+/** One approved publish_test that finished with a successful result: its recorded calls and approval-to-done time. */
+export interface PublishMeasure {
+  id: string;
+  /** When it was approved (ISO); null when no approval time was recorded (the page then shows none). */
+  at: string | null;
+  /** Flagsmith calls the step made (listed and counted-only). */
+  calls: number;
+  totalMs: number;
+}
+
+/** Medians over the publishes measured (only when there are 2 or more). */
+export interface PublishMedian {
+  calls: number;
+  totalMs: number;
+  /** How many publishes the medians are over. */
+  over: number;
+}
+
+/**
+ * A test whose ship stands: its first "decided" event before the ship, and the "shipped" event itself (after a ship,
+ * an undo and a ship again, the ship that stands).
+ */
+export interface DecidedToShipped {
+  deckId: string;
+  /** "Mess Menu Daily · Headline test" */
+  label: string;
+  decidedAt: string;
+  shippedAt: string;
+  ms: number;
+}
+
+/** A ship approved on Ask PitchSwipe's card that finished with a successful result. */
+export interface CardShipMeasure {
+  id: string;
+  deckId: string | null;
+  /** The test's name, or null when it is not one of the founder's tests any more. */
+  label: string | null;
+  /** When it was approved (ISO); null when no approval time was recorded (the page then shows none). */
+  at: string | null;
+  totalMs: number;
+}
+
+/** The "Measured" section: only times and counts read from the logs, never an estimate. An empty list shows nothing. */
+export interface MeasuredView {
+  /** Newest first. */
+  publishes: PublishMeasure[];
+  /** Null when fewer than 2 publishes were measured. */
+  publishMedian: PublishMedian | null;
+  /** Newest ship first. */
+  decidedToShipped: DecidedToShipped[];
+  /** Newest first. */
+  cardShips: CardShipMeasure[];
+}
+
 /** GET /api/agent-actions. */
 export interface AgentActivityView {
   actions: AgentActionView[];
   /** Totals over `actions` (the newest `limit` rows). */
   totals: AgentTotals;
   watcher: WatcherStats;
+  /**
+   * Publishes and card ships from `actions` (so only the newest `limit` rows); decided to shipped from every assistant
+   * event of the founder's tests.
+   */
+  measured: MeasuredView;
   limit: number;
   /** When the server read the logs (ISO). */
   readAt: string;

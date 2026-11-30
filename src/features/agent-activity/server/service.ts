@@ -1,7 +1,9 @@
 /**
  * The Agent activity view (server only): the signed-in user's own audit rows, newest first, with totals over those
- * rows, and the watcher's last 24 hours. Every number comes from agentActions, watcherRuns or assistantEvents.
+ * rows, the watcher's last 24 hours, and the "Measured" section (measures.ts). Every number comes from agentActions,
+ * watcherRuns or assistantEvents.
  */
+import { measuredView, testName } from "../measures";
 import { agentTotals } from "../rules";
 import type { AgentActivityView } from "../types";
 import type { AgentActivityStore } from "./store";
@@ -12,8 +14,11 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface ActivityDeps {
   store: AgentActivityStore;
-  /** The user's own and co-founded tests (decks), with a name to show. */
-  tests(userId: string): Promise<{ id: string; label: string }[]>;
+  /**
+   * The user's own and co-founded tests (decks), with a name to show. `product` and `title`, when given, name the test
+   * as "Product · Test" in the Measured section.
+   */
+  tests(userId: string): Promise<{ id: string; label: string; product?: string | null; title?: string | null }[]>;
   now?: () => Date;
 }
 
@@ -21,10 +26,8 @@ export async function loadAgentActivity(deps: ActivityDeps, userId: string): Pro
   const now = deps.now?.() ?? new Date();
   const since = new Date(now.getTime() - DAY_MS);
   const [rows, tests, runs24h] = await Promise.all([deps.store.list(userId, ACTIVITY_LIMIT), deps.tests(userId), deps.store.countWatcherRuns(since)]);
-  const checks = await deps.store.countChecks(
-    tests.map((t) => t.id),
-    since,
-  );
+  const deckIds = tests.map((t) => t.id);
+  const [checks, shipEvents] = await Promise.all([deps.store.countChecks(deckIds, since), deps.store.listShipEvents(deckIds)]);
   const labels = new Map(tests.map((t) => [t.id, t.label]));
   // The store already filters by user; this keeps any row of someone else off the page whatever a store returns.
   const actions = rows
@@ -35,6 +38,7 @@ export async function loadAgentActivity(deps: ActivityDeps, userId: string): Pro
     actions,
     totals: agentTotals(actions),
     watcher: { runs24h, checks24h: checks.checks, testsChecked24h: checks.tests },
+    measured: measuredView({ actions, events: shipEvents, names: new Map(tests.map((t) => [t.id, testName(t)])) }),
     limit: ACTIVITY_LIMIT,
     readAt: now.toISOString(),
   };
@@ -50,7 +54,11 @@ export async function activityDeps(store: AgentActivityStore): Promise<ActivityD
       const decks = await getStore();
       const [products, list] = await Promise.all([decks.listProducts(userId), decks.listDecks(userId)]);
       const names = new Map(products.map((p) => [p.id, p.name]));
-      return list.map((d) => ({ id: d._id, label: [names.get(d.productId), deckTitle(d.variable)].filter(Boolean).join(" ") }));
+      return list.map((d) => {
+        const product = names.get(d.productId) ?? null;
+        const title = deckTitle(d.variable);
+        return { id: d._id, label: [product, title].filter(Boolean).join(" "), product, title };
+      });
     },
   };
 }

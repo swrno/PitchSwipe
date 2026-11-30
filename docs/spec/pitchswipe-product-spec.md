@@ -595,7 +595,7 @@ The model returns JSON like `{"component": "barList", "source": "get_segments#1"
 | `/api/results/[deckId]` | Cached Flagsmith results, refreshed at most every 5 minutes |
 | `/api/decks/[id]/ship` | After the founder approves: ends the Flagsmith experiment and sets the flag to serve the winning card to 100% |
 | `/api/decks/[id]/ship/undo` | After the founder clicks Undo ship: serves the control card again; the experiment stays completed |
-| `/api/agent-actions`, `/api/agent-actions/[id]/reject` | The founder's own agent audit log (Settings > Agent activity, `/settings/agent-activity`); "Not now" on an Ask PitchSwipe ship or undo card. Neither changes a test or a flag |
+| `/api/agent-actions`, `/api/agent-actions/[id]/reject` | The founder's own agent audit log (Settings > Agent activity, `/settings/agent-activity`) with a "Measured" section read from the logs only (each successful publish_test's Flagsmith calls and approval-to-done time, each shipped test's `decided` to `shipped` event time, each card ship's approval-to-done time; no estimates, no time-saved figure); "Not now" on an Ask PitchSwipe ship or undo card. Neither changes a test or a flag |
 | `/api/export` | Builds the chosen downloads (PDF report, Excel or CSV summary, per-swipe CSV, waitlist CSV) for a deck or a product; returns one file or a .zip |
 
 ### 8.4 Security

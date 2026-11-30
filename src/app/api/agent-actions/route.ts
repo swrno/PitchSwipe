@@ -11,7 +11,8 @@ const NO_STORE = { "cache-control": "no-store" };
 
 /**
  * GET /api/agent-actions (signed-in founder): their own Ask PitchSwipe audit rows, newest first (at most 100), totals
- * over those rows, and the watcher's last 24 hours. Every number is read from the logs; nothing is estimated.
+ * over those rows, the watcher's last 24 hours, and the measured times (publishes, decided to shipped, card ships).
+ * Every number is read from the logs; nothing is estimated.
  */
 export async function GET(request: Request) {
   const who = await resolveOwnerId(request);
