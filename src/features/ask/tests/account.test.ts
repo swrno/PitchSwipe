@@ -25,10 +25,12 @@ const made = await svc.createProduct(OWNER, { name: "Mess Menu Daily", industry:
 if (!made.ok) throw new Error(`product: ${JSON.stringify(made)}`);
 const PID = made.value.id;
 const actor = (ownerId: string, pathname = "/"): import("../server/account").Actor => ({ ownerId, pathname, timeZone: "Asia/Kolkata", baseUrl: "https://example.test", userText: "" });
+/** Both agent switches on (Flagsmith's answer in production). agent-flags.test.ts covers them off. */
+const FLAGS_ON = { writeActions: true, shipProposals: true, reason: "flagsmith" as const };
 const emptyCtx = { currentDeckId: "", productName: "", decks: {}, comments: async () => [], experiment: async () => null };
 
 describe("tool registry", () => {
-  const tools = reg.buildChatTools(reg.newRun(emptyCtx, actor(OWNER))) as Record<string, { needsApproval?: unknown; execute?: unknown }>;
+  const tools = reg.buildChatTools(reg.newRun(emptyCtx, actor(OWNER), FLAGS_ON)) as Record<string, { needsApproval?: unknown; execute?: unknown }>;
 
   it("every action tool needs approval and no read tool does", () => {
     assert.ok(reg.ACTION_TOOL_NAMES.length >= 9);
@@ -89,7 +91,7 @@ describe("access", () => {
   });
 
   it("an action denies a call whose preview cannot be built (the model is told why)", async () => {
-    const approval = reg.buildToolApproval(actor(STRANGER));
+    const approval = reg.buildToolApproval(actor(STRANGER), FLAGS_ON);
     const out = await (approval.publish_test as unknown as (i: unknown) => Promise<{ type: string }>)({ test: "anything" });
     assert.equal(out.type, "denied");
   });
@@ -171,7 +173,7 @@ describe("approval round trip (scripted model, in-memory store)", () => {
     const who = actor("owner-2");
     const turn = async (raw: unknown[]) => {
       const messages = chat.cleanChatMessages(raw);
-      const res = await chat.runChat({ ctx: await accountCtx.buildAccountCtx(who), actor: who, messages });
+      const res = await chat.runChat({ ctx: await accountCtx.buildAccountCtx(who), actor: who, messages, agentFlags: async () => FLAGS_ON });
       const chunks: Record<string, unknown>[] = [];
       for (const line of (await res.text()).split("\n")) {
         if (line.startsWith("data:") && !line.includes("[DONE]")) chunks.push(JSON.parse(line.slice(5)));

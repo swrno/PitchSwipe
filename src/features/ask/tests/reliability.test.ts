@@ -74,7 +74,9 @@ describe("tool router", () => {
   });
 
   it("is far smaller than the full registry for typical questions", () => {
-    const all = Object.keys(buildChatTools(newRun({ currentDeckId: "", productName: "", decks: {}, comments: async () => [], experiment: async () => null }, null))).length;
+    // The full registry: both agent switches on.
+    const on = { writeActions: true, shipProposals: true, reason: "flagsmith" as const };
+    const all = Object.keys(buildChatTools(newRun({ currentDeckId: "", productName: "", decks: {}, comments: async () => [], experiment: async () => null }, null, on))).length;
     for (const q of ["How many products do I have?", "How many tests do I have left?", "Which product has the most swipes?", "invite x@example.com to Mess Menu Daily as a co-founder"]) {
       assert.ok(names(q).length <= 12 && names(q).length < all / 2, `${q}: ${names(q).length} of ${all}`);
     }

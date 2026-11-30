@@ -11,6 +11,12 @@
  *    from the user's own data; the tool runs only after the user approves in the chat, and re-checks access in the services.
  *  - CLIENT: no `execute`. The browser runs them (open a page, start a download, switch theme).
  * No tool here ships a winner or undoes a ship: the AI never decides or ships, it can only propose.
+ *
+ * Flagsmith switches (agent-flags.ts), resolved once per chat request into `run.flags`, missing = off:
+ *  - agent_write_actions off: no ACTION and no PROPOSE tool is registered (read-only chat), and every approval is denied.
+ *  - agent_ship_proposals off: no PROPOSE tool.
+ * Each action and proposal also re-reads the switches right before it runs, so an approval answered after the switch
+ * went off is refused. An action's re-read is fresh (it skips the minute-long cache), so it sees the switch at once.
  */
 import { randomBytes } from "node:crypto";
 import { tool, type SingleToolApprovalFunction, type ToolSet } from "ai";
@@ -29,6 +35,7 @@ import { getHistoryTool, getWalletTool } from "./swiper";
 import { proposeShip, proposeUndo, type ReviewDeps } from "./propose";
 import type { AccountAskCtx } from "./account-ctx";
 import type { Actor } from "./account";
+import { AGENT_FLAGS_OFF, WRITE_ACTIONS_OFF, getAgentFlags, proposalsOffReason, proposalsOn, type AgentFlags, type AgentFlagsReader } from "./agent-flags";
 
 /* Per-request state --------------------------------------------------------------- */
 
@@ -44,9 +51,23 @@ export interface ChatRun {
   shown?: number;
   /** Read-only review wiring for the propose tools. Tests inject fakes; by default the assistant's own sources. */
   reviewDeps?: () => Promise<ReviewDeps>;
+  /** The agent switches for this request, resolved once (Flagsmith platform flags). Both off unless given. */
+  flags: AgentFlags;
+  /** Re-reads the switches right before an action or proposal runs. Tests inject; by default getAgentFlags. */
+  readFlags?: AgentFlagsReader;
 }
 
-export const newRun = (ctx: ChatRun["ctx"], actor: Actor | null = null): ChatRun => ({ ctx, actor, steps: [], extraFacts: [], counts: new Map() });
+export const newRun = (ctx: ChatRun["ctx"], actor: Actor | null = null, flags: AgentFlags = AGENT_FLAGS_OFF): ChatRun => ({ ctx, actor, steps: [], extraFacts: [], counts: new Map(), flags });
+
+/**
+ * The switches as they are now (not as they were when the request started). `fresh` skips a cached good read: an
+ * action asks for it, so a write is stopped as soon as the switch is off. Proposals change nothing and use the cache.
+ */
+const flagsNow = (run: ChatRun, fresh = false): Promise<AgentFlags> => (run.readFlags ?? getAgentFlags)(fresh ? { fresh: true } : undefined);
+
+/** What a results tool says when the user has no tests. It offers to create one only while write actions are on. */
+const noTestsYet = (run: ChatRun): string =>
+  run.flags.writeActions ? "The user has no tests yet. Offer to create a product or a draft test." : "The user has no tests yet.";
 
 /** The assistant's read-only review sources (no Flagsmith admin port). Loaded on first use only. */
 const defaultReviewDeps = async (): Promise<ReviewDeps> => (await import("@/features/assistant/server/server")).reviewDeps();
@@ -203,7 +224,7 @@ async function proposalDeck(run: ChatRun, token: unknown): Promise<string> {
     const loaded = await run.ctx.ensure(token);
     if (loaded) wanted = loaded;
   }
-  if (!Object.keys(run.ctx.decks).length) throw new Error("The user has no tests yet. Offer to create a product or a draft test.");
+  if (!Object.keys(run.ctx.decks).length) throw new Error(noTestsYet(run));
   return resolveDeck(run.ctx as AskToolCtx, wanted).id;
 }
 
@@ -231,7 +252,7 @@ export function buildChatTools(run: ChatRun): ToolSet {
           if (run.ctx.ensure) {
             const loaded = await run.ctx.ensure(args.deck);
             if (loaded) args.deck = loaded;
-            if (!Object.keys(run.ctx.decks).length) throw new Error("The user has no tests yet. Offer to create a product or a draft test.");
+            if (!Object.keys(run.ctx.decks).length) throw new Error(noTestsYet(run));
           }
           return def.run(args, run.ctx as AskToolCtx, ref);
         }),
@@ -249,13 +270,16 @@ export function buildChatTools(run: ChatRun): ToolSet {
 
   // Proposals: read only, so no approval step. They resolve the test like the results tools, then hand back a card.
   // The card's own button is the only way to ship or undo (a human click that calls the ship route).
-  for (const name of PROPOSE_TOOL_NAMES) {
+  // Registered only while both switches are on, and refused if either went off since the request started.
+  for (const name of proposalsOn(run.flags) ? PROPOSE_TOOL_NAMES : []) {
     tools[name] = tool({
       description: PROPOSE_DESC[name],
       inputSchema: z.object({ deck }),
       toModelOutput: ({ output }) => forModel(output),
       execute: (input: { deck?: string }) =>
         step(run, name, input as Record<string, unknown>, async (ref) => {
+          const off = proposalsOffReason(await flagsNow(run));
+          if (off) throw new Error(off);
           const actor = needActor(run);
           const deckId = await proposalDeck(run, input.deck);
           const deps = await (run.reviewDeps ?? defaultReviewDeps)();
@@ -281,7 +305,8 @@ export function buildChatTools(run: ChatRun): ToolSet {
   });
 
   // Actions: approval first (needsApproval), then the service call. The result is the only proof the model may cite.
-  for (const def of ACTIONS) {
+  // None is registered in read-only mode, and each re-reads the switch (fresh, not cached) right before it runs.
+  for (const def of run.flags.writeActions ? ACTIONS : []) {
     tools[def.name] = tool({
       description: `${def.description} Needs the user's approval first.`,
       inputSchema: def.input,
@@ -289,6 +314,7 @@ export function buildChatTools(run: ChatRun): ToolSet {
       toModelOutput: ({ output }) => forModel(output),
       async execute(input): Promise<{ ok: true; done: Done } | { ok: false; error: string }> {
         try {
+          if (!(await flagsNow(run, true)).writeActions) throw new Error(WRITE_ACTIONS_OFF);
           return { ok: true, done: await def.run(input as Record<string, unknown>, needActor(run)) };
         } catch (error) {
           return { ok: false, error: error instanceof Error ? error.message : "That did not work." };
@@ -315,11 +341,15 @@ export function buildChatTools(run: ChatRun): ToolSet {
 
 /* Approval previews ------------------------------------------------------------------------------ */
 
-/** For each action: the preview the user sees, built by code from their own data. A failed preview denies the call (the model is told why). */
-export function buildToolApproval(actor: Actor): Record<string, SingleToolApprovalFunction<never, never, never>> {
+/**
+ * For each action: the preview the user sees, built by code from their own data. A failed preview denies the call (the model
+ * is told why). In read-only mode every action is denied, including an approval answered before the switch went off.
+ */
+export function buildToolApproval(actor: Actor, flags: AgentFlags = AGENT_FLAGS_OFF): Record<string, SingleToolApprovalFunction<never, never, never>> {
   const out: Record<string, SingleToolApprovalFunction<never, never, never>> = {};
   for (const def of ACTIONS) {
     out[def.name] = (async (input: unknown) => {
+      if (!flags.writeActions) return { type: "denied" as const, reason: WRITE_ACTIONS_OFF };
       try {
         const preview = await ACTION_BY_NAME[def.name].preview(input as Record<string, unknown>, actor);
         return { type: "user-approval" as const, reason: JSON.stringify(preview) };

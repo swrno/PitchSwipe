@@ -27,18 +27,24 @@ export interface PlatformFlags {
   paid_swiping: boolean;
   boost_enabled: boolean;
   language_cards: boolean;
-  /** Gradual rollout of the approve-and-ship assistant. */
-  assistant_ship: boolean;
+  /**
+   * Agent kill switch: false makes Ask PitchSwipe read-only (no action tools, no ship or undo proposals).
+   * Fails closed: a flag missing from the response is false.
+   */
+  agent_write_actions: boolean;
+  /** Agent switch: false removes propose_ship / propose_undo from Ask PitchSwipe. Fails closed like agent_write_actions. */
+  agent_ship_proposals: boolean;
   /** Remote config: one check card in every N cards (spec: 1 in 20). */
   check_card_rate: number;
 }
 
-/** Used when a flag is missing or Flagsmith is not configured. */
+/** Used when a flag is missing or Flagsmith is not configured. The agent switches are off then (fail closed). */
 export const PLATFORM_FLAG_DEFAULTS: PlatformFlags = {
   paid_swiping: true,
   boost_enabled: false,
   language_cards: true,
-  assistant_ship: true,
+  agent_write_actions: false,
+  agent_ship_proposals: false,
   check_card_rate: 20,
 };
 
@@ -214,7 +220,7 @@ export class FlagsmithClient {
   }
 }
 
-/** Pure: map a /flags/ response onto PlatformFlags with defaults. */
+/** Pure: map a /flags/ response onto PlatformFlags with defaults (a flag's value is its enabled state). */
 export function parsePlatformFlags(json: unknown): PlatformFlags {
   const out: PlatformFlags = { ...PLATFORM_FLAG_DEFAULTS };
   const flags = Array.isArray(json) ? json.filter(isObj) : [];
@@ -227,7 +233,8 @@ export function parsePlatformFlags(json: unknown): PlatformFlags {
       name === "paid_swiping" ||
       name === "boost_enabled" ||
       name === "language_cards" ||
-      name === "assistant_ship"
+      name === "agent_write_actions" ||
+      name === "agent_ship_proposals"
     ) {
       out[name] = f.enabled === true;
     }

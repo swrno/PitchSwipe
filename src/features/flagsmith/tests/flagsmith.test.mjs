@@ -34,6 +34,7 @@ import {
   eventsEndpoint,
   loadConfig,
   parseExperimentResults,
+  PLATFORM_FLAG_DEFAULTS,
   parsePlatformFlags,
   rolloutDecisionFor,
   srmPValue,
@@ -1028,7 +1029,97 @@ describe("client: identities, events, exposures, platform flags", () => {
       { feature: { name: "boost_enabled" }, enabled: true },
       { feature: { name: "check_card_rate" }, enabled: true, feature_state_value: "10" },
     ]);
-    assert.deepEqual(flags, { paid_swiping: false, boost_enabled: true, language_cards: true, assistant_ship: true, check_card_rate: 10 });
+    assert.deepEqual(flags, {
+      paid_swiping: false,
+      boost_enabled: true,
+      language_cards: true,
+      agent_write_actions: false,
+      agent_ship_proposals: false,
+      check_card_rate: 10,
+    });
     assert.equal(parsePlatformFlags(null).check_card_rate, 20);
+    assert.equal("assistant_ship" in flags, false, "the unused rollout flag is gone");
+  });
+
+  it("the agent switches fail closed: missing, disabled or unreadable means off; only enabled turns them on", () => {
+    for (const json of [null, [], [{ feature: { name: "paid_swiping" }, enabled: true }], "nonsense"]) {
+      const flags = parsePlatformFlags(json);
+      assert.deepEqual([flags.agent_write_actions, flags.agent_ship_proposals], [false, false], JSON.stringify(json));
+    }
+    assert.deepEqual([PLATFORM_FLAG_DEFAULTS.agent_write_actions, PLATFORM_FLAG_DEFAULTS.agent_ship_proposals], [false, false]);
+    const on = parsePlatformFlags([
+      { feature: { name: "agent_write_actions" }, enabled: true },
+      { feature: { name: "agent_ship_proposals" }, enabled: true },
+    ]);
+    assert.deepEqual([on.agent_write_actions, on.agent_ship_proposals], [true, true]);
+    const off = parsePlatformFlags([
+      { feature: { name: "agent_write_actions" }, enabled: false },
+      { feature: { name: "agent_ship_proposals" }, enabled: "true" },
+    ]);
+    assert.deepEqual([off.agent_write_actions, off.agent_ship_proposals], [false, false], "only a literal true counts");
+    // Track 1 flags keep their own defaults when missing.
+    assert.deepEqual([on.paid_swiping, on.boost_enabled, on.language_cards, on.check_card_rate], [true, false, true, 20]);
+  });
+});
+
+describe("on/off platform features (scripts/flagsmith-agent-flags.mjs)", () => {
+  it("getBooleanFeature is null for a missing feature and reads the environment state for an existing one", async () => {
+    const s = setup();
+    assert.equal(await s.admin.getBooleanFeature("agent_write_actions"), null);
+    const made = await s.admin.createBooleanFeature("agent_write_actions", { description: "Agent writes" });
+    assert.deepEqual(
+      { name: made.name, type: made.type, archived: made.archived, enabled: made.enabled },
+      { name: "agent_write_actions", type: "STANDARD", archived: false, enabled: true },
+    );
+    const post = called(s.calls, "POST", `${PROJECT}/features/`)[0];
+    assert.deepEqual(post.body, { name: "agent_write_actions", type: "STANDARD", default_enabled: true, description: "Agent writes" });
+    assert.equal((await s.admin.getBooleanFeature("agent_write_actions")).featureId, made.featureId);
+    // A substring match is not a match.
+    assert.equal(await s.admin.getBooleanFeature("agent_write"), null);
+  });
+
+  it("createBooleanFeature refuses a taken name (Flagsmith's 400) and a bad name before any call", async () => {
+    const s = setup();
+    await s.admin.createBooleanFeature("agent_ship_proposals");
+    await assert.rejects(() => s.admin.createBooleanFeature("agent_ship_proposals"), (e) => e instanceof FlagsmithApiError && e.status === 400);
+    const before = s.calls.length;
+    await assert.rejects(() => s.admin.createBooleanFeature("bad name"), FlagsmithInvalidInput);
+    assert.equal(s.calls.length, before);
+  });
+
+  it("setFeatureEnabled changes only the enabled state, with a PATCH on this environment's feature state", async () => {
+    const s = setup();
+    const made = await s.admin.createBooleanFeature("agent_write_actions");
+    const off = await s.admin.setFeatureEnabled("agent_write_actions", false);
+    assert.equal(off.enabled, false);
+    const patch = called(s.calls, "PATCH", `${ENV}/featurestates/`);
+    assert.equal(patch.length, 1);
+    assert.deepEqual(patch[0].body, { feature: made.featureId, enabled: false });
+    assert.equal(s.db.states.find((st) => st.feature === made.featureId).enabled, false);
+    assert.equal((await s.admin.setFeatureEnabled("agent_write_actions", true)).enabled, true);
+    assert.equal(called(s.calls, "PUT", "/featurestates/").length, 0, "no PUT: value and weights are never sent");
+  });
+
+  it("setFeatureEnabled never touches a deck's multivariate flag, an archived feature or a missing one", async () => {
+    const { admin, calls, out } = await published();
+    await assert.rejects(() => admin.setFeatureEnabled(out.flagName, false), FlagsmithInvalidInput);
+    await assert.rejects(() => admin.setFeatureEnabled("agent_write_actions", false), FlagsmithInvalidInput);
+    const made = await admin.createBooleanFeature("agent_ship_proposals");
+    await admin.archiveFeature(made.featureId);
+    await assert.rejects(() => admin.setFeatureEnabled("agent_ship_proposals", true), /archived/);
+    assert.equal(called(calls, "PATCH", "/featurestates/").length + called(calls, "PUT", "/featurestates/").length, 0);
+  });
+
+  it("setFeatureEnabled explains a v2 versioning refusal", async () => {
+    const s = setup({ v2: true });
+    await s.admin.createBooleanFeature("agent_write_actions");
+    await assert.rejects(() => s.admin.setFeatureEnabled("agent_write_actions", false), FlagsmithVersioningError);
+  });
+
+  it("needs the admin config", async () => {
+    const { admin, calls } = setup({}, { ...CONFIG, adminKey: undefined });
+    await assert.rejects(() => admin.createBooleanFeature("agent_write_actions"), FlagsmithNotConfigured);
+    await assert.rejects(() => admin.setFeatureEnabled("agent_write_actions", true), FlagsmithNotConfigured);
+    assert.equal(calls.length, 0);
   });
 });

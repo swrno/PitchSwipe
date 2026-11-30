@@ -18,6 +18,7 @@ import { Markdown } from "./ask-markdown";
 import { followUps, type Chip } from "./follow-ups";
 import { RenderComponent, DoneCard } from "./ask-parts";
 import { currentThemeInfo, isActionTool, isClientTool, runClientTool } from "./client-tools";
+import { notDoneLine } from "./action-outcome";
 import type { AskOpenRequest } from "./ask-events";
 import { Skeleton } from "@/shared/ui/skeleton";
 
@@ -157,9 +158,9 @@ function ActionCard({ part, onAnswer }: { part: ToolPartLike; onAnswer: (id: str
       </p>
     );
   }
-  if (state === "output-denied" || (state === "approval-responded" && part.approval?.approved === false)) {
-    return <p className="rounded-2xl bg-muted px-3.5 py-3 text-sm text-muted-foreground">Cancelled. Nothing was changed.</p>;
-  }
+  // Cancelled by the user, or approved by the user and then refused by the server (for example read-only mode).
+  const notDone = notDoneLine(part);
+  if (notDone) return <p className="rounded-2xl bg-muted px-3.5 py-3 text-sm text-muted-foreground">{notDone}</p>;
   if (state !== "approval-requested" && state !== "approval-responded") {
     return (
       <p className="flex items-center gap-2 text-xs text-muted-foreground">

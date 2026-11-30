@@ -30,6 +30,9 @@ import type { AskToolCtx, ShipProposalCard, UndoProposalCard } from "../types";
 import type { LiftRow } from "../server/propose";
 
 const NOW = new Date("2026-11-15T13:12:00Z");
+/** Both agent switches on (Flagsmith's answer in production). agent-flags.test.ts covers them off. */
+const FLAGS_ON = { writeActions: true, shipProposals: true, reason: "flagsmith" as const };
+const flagsOn = async () => FLAGS_ON;
 const DECK_ID = SAMPLE_HEADLINE_DECK_ID;
 const OWNER = "o1";
 
@@ -323,8 +326,9 @@ describe("proposals never ship, complete, change a flag or undo", () => {
 
   it("the chat tools run without an approval step and still write nothing", async () => {
     const h = harness(DECIDED, SHIPPED);
-    const run = reg.newRun(emptyRunCtx(), { ownerId: OWNER, pathname: "/decks", timeZone: "UTC", baseUrl: "https://x.test", userText: "" });
+    const run = reg.newRun(emptyRunCtx(), { ownerId: OWNER, pathname: "/decks", timeZone: "UTC", baseUrl: "https://x.test", userText: "" }, FLAGS_ON);
     run.reviewDeps = async () => h.deps;
+    run.readFlags = flagsOn;
     const tools = reg.buildChatTools(run) as Record<string, { needsApproval?: unknown; execute?: (i: unknown, o: unknown) => Promise<unknown> }>;
     for (const name of reg.PROPOSE_TOOL_NAMES) {
       assert.ok(!tools[name].needsApproval, `${name} changes nothing, so it has no approval step`);
@@ -341,8 +345,9 @@ describe("proposals never ship, complete, change a flag or undo", () => {
     assert.ok(!("card" in seen));
   });
 
-  it("no file under src/features/ask imports or names the ship, undo or flag-write functions", () => {
-    const forbidden = ["shipDeck", "undoDeck", "completeExperiment", "setFlagWeights", "writeState", "shipWinner", "undoShip"];
+  it("no file under src/features/ask imports or names the ship, undo, flag-write or feature-state functions", () => {
+    // The last four change a feature's state in Flagsmith (the agent's own switches among them), so the agent never names them.
+    const forbidden = ["shipDeck", "undoDeck", "completeExperiment", "setFlagWeights", "writeState", "shipWinner", "undoShip", "setFeatureEnabled", "createBooleanFeature", "archiveFeature", "archiveFlag"];
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
     const files: string[] = [];
     const walk = (dir: string) => {
@@ -405,7 +410,7 @@ describe("router and prompt", () => {
   });
 
   it("the system prompt keeps the no-ship rule and points to the card", () => {
-    const p = chatSystemPrompt(emptyCtx());
+    const p = chatSystemPrompt(emptyCtx(), undefined, [], FLAGS_ON);
     assert.match(p, /You cannot ship, stop or restart tests or change flags yourself/);
     assert.match(p, /propose_ship/);
     assert.match(p, /propose_undo/);
@@ -416,7 +421,7 @@ describe("router and prompt", () => {
 
 describe("scripted model (no LLM key)", () => {
   it("calls propose_ship for a review or ship question, with the mentioned test", async () => {
-    const run = reg.newRun(emptyCtx(), { ownerId: OWNER, pathname: "/decks", timeZone: "UTC", baseUrl: "https://x.test", userText: "", mentions: [{ kind: "test", id: DECK_ID, label: "Voice Khata Headline test" }] });
+    const run = reg.newRun(emptyCtx(), { ownerId: OWNER, pathname: "/decks", timeZone: "UTC", baseUrl: "https://x.test", userText: "", mentions: [{ kind: "test", id: DECK_ID, label: "Voice Khata Headline test" }] }, FLAGS_ON);
     const model = mockModel(run, "Review @Voice Khata Headline test and propose shipping its winner") as unknown as { doStream: (o: unknown) => Promise<{ stream: ReadableStream<{ type: string; toolName?: string; input?: string }> }> };
     const { stream } = await model.doStream({ prompt: [] });
     const parts: { type: string; toolName?: string; input?: string }[] = [];
@@ -424,7 +429,7 @@ describe("scripted model (no LLM key)", () => {
     const call = parts.find((p) => p.type === "tool-call");
     assert.equal(call?.toolName, "propose_ship");
     assert.deepEqual(JSON.parse(call?.input ?? "{}"), { deck: DECK_ID });
-    const undo = mockModel(reg.newRun(emptyCtx(), null), "please undo the ship") as unknown as typeof model;
+    const undo = mockModel(reg.newRun(emptyCtx(), null, FLAGS_ON), "please undo the ship") as unknown as typeof model;
     const undoParts: { type: string; toolName?: string }[] = [];
     for await (const p of (await undo.doStream({ prompt: [] })).stream as unknown as AsyncIterable<{ type: string; toolName?: string }>) undoParts.push(p);
     assert.equal(undoParts.find((p) => p.type === "tool-call")?.toolName, "propose_undo");
@@ -438,6 +443,7 @@ describe("scripted model (no LLM key)", () => {
       actor,
       messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Review @Voice Khata Headline test and propose shipping its winner" }] }],
       reviewDeps: async () => h.deps,
+      agentFlags: flagsOn,
     });
     const chunks: Record<string, unknown>[] = [];
     for (const line of (await res.text()).split("\n")) if (line.startsWith("data:") && !line.includes("[DONE]")) chunks.push(JSON.parse(line.slice(5)));
@@ -517,7 +523,7 @@ describe("Ask PitchSwipe to review", () => {
     const req = undoReviewRequest({ deckId: DECK_ID, label: "Voice Khata Headline test" });
     assert.deepEqual(req.mention, { kind: "test", id: DECK_ID, label: "Voice Khata Headline test" });
     assert.ok(pickTools({ question: req.prompt, pathname: "/decks", mentions: [{ kind: "test" }] }).includes("propose_undo"));
-    const run = reg.newRun(emptyCtx(), { ownerId: OWNER, pathname: "/decks", timeZone: "UTC", baseUrl: "https://x.test", userText: "", mentions: [req.mention] });
+    const run = reg.newRun(emptyCtx(), { ownerId: OWNER, pathname: "/decks", timeZone: "UTC", baseUrl: "https://x.test", userText: "", mentions: [req.mention] }, FLAGS_ON);
     const model = mockModel(run, req.prompt) as unknown as { doStream: (o: unknown) => Promise<{ stream: AsyncIterable<{ type: string; toolName?: string; input?: string }> }> };
     const parts: { type: string; toolName?: string; input?: string }[] = [];
     for await (const p of (await model.doStream({ prompt: [] })).stream) parts.push(p);

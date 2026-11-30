@@ -1,5 +1,6 @@
 /**
- * Flagsmith Admin (management) API: flag + experiment lifecycle. Server only.
+ * Flagsmith Admin (management) API: flag + experiment lifecycle, plus on/off platform flags for the setup script
+ * (scripts/flagsmith-agent-flags.mjs; nothing in the app calls those). Server only.
  *
  * Reconciled against Flagsmith/flagsmith main (SHA f6ecf07, see src/features/flagsmith/README.md):
  *  - option keys are read-only on the nested create (features/multivariate/serializers.py
@@ -143,6 +144,17 @@ export interface ShipWinnerResult {
   snapshot: FlagSnapshot;
   weights: VariantWeights;
   complete: CompleteResult;
+}
+
+/** A plain on/off feature (a platform flag such as agent_write_actions) and its environment default. */
+export interface BooleanFeatureState {
+  name: string;
+  featureId: number;
+  /** Flagsmith's feature type: "STANDARD" for an on/off flag. Deck flags are "MULTIVARIATE". */
+  type: string | null;
+  archived: boolean;
+  /** The environment default's enabled state: what `/api/v1/flags/` readers get. */
+  enabled: boolean;
 }
 
 export interface AdminDeps {
@@ -673,6 +685,66 @@ export class FlagsmithAdmin {
     });
     await this.store.set(`snapshot:${flagName}`, null);
     return saved;
+  }
+
+  /* --------------------------- on/off features --------------------------- */
+
+  /** An on/off feature and its state in this environment, or null when the project has no feature with that name. */
+  async getBooleanFeature(name: string): Promise<BooleanFeatureState | null> {
+    const found = await this.findFeature(name);
+    if (!found) return null;
+    const featureId = requireId(found.id, `feature "${name}"`, found);
+    const state = await this.getFeatureState(featureId);
+    return {
+      name: typeof found.name === "string" ? found.name : name,
+      featureId,
+      type: typeof found.type === "string" ? found.type : null,
+      archived: found.is_archived === true,
+      enabled: state.enabled === true,
+    };
+  }
+
+  /**
+   * Create a STANDARD (on/off) feature. `default_enabled` sets its state in every environment of the project
+   * (features/serializers.py CreateFeatureSerializer). Flagsmith refuses a name that is taken, archived or not (HTTP 400).
+   */
+  async createBooleanFeature(name: string, options: { description?: string; defaultEnabled?: boolean } = {}): Promise<BooleanFeatureState> {
+    this.cfg();
+    if (!KEY_PATTERN.test(name)) throw new FlagsmithInvalidInput("Feature names must match [-a-zA-Z0-9_]+");
+    await this.call("POST", this.projectPath("/features/"), {
+      name,
+      type: "STANDARD",
+      default_enabled: options.defaultEnabled ?? true,
+      ...(options.description ? { description: options.description } : {}),
+    });
+    const created = await this.getBooleanFeature(name);
+    if (!created) throw new FlagsmithUnexpectedResponse(`Feature "${name}" was created but cannot be found`, null);
+    return created;
+  }
+
+  /**
+   * Turn an on/off feature's environment default on or off: `PATCH featurestates/{id}/ {feature, enabled}`, which
+   * changes the enabled state only. Refuses multivariate features, so a deck flag's text and weights are never
+   * touched here, and archived ones. Returns the state read back afterwards.
+   */
+  async setFeatureEnabled(name: string, enabled: boolean): Promise<BooleanFeatureState> {
+    const found = await this.findFeature(name);
+    if (!found) throw new FlagsmithInvalidInput(`There is no feature "${name}" in this Flagsmith project`);
+    const multivariate = found.type === "MULTIVARIATE" || (Array.isArray(found.multivariate_options) && found.multivariate_options.length > 0);
+    if (multivariate) throw new FlagsmithInvalidInput(`"${name}" is not an on/off feature; it is left as it is`);
+    if (found.is_archived === true) throw new FlagsmithInvalidInput(`"${name}" is archived in Flagsmith; unarchive it first`);
+    const featureId = requireId(found.id, `feature "${name}"`, found);
+    const state = await this.getFeatureState(featureId);
+    const stateId = requireId(state.id, "feature state id", state);
+    try {
+      await this.call("PATCH", this.envPath(`/featurestates/${stateId}/`), { feature: featureId, enabled });
+    } catch (error) {
+      if (isV2VersioningRefusal(error)) throw new FlagsmithVersioningError((error as FlagsmithApiError).body);
+      throw error;
+    }
+    const after = await this.getBooleanFeature(name);
+    if (!after) throw new FlagsmithUnexpectedResponse(`Feature "${name}" cannot be found after the update`, null);
+    return after;
   }
 
   /** Archive a feature by id (PATCH is_archived). */
