@@ -23,6 +23,8 @@ export interface Preview {
   lines: { label: string; value: string }[];
   warning?: string;
   confirmLabel: string;
+  /** The test this action acts on (audit log only; never shown on the card). */
+  deckId?: string;
 }
 export interface Done {
   title: string;
@@ -159,6 +161,7 @@ export const ACTIONS: ActionDef[] = [
         lines: [{ label: "Product", value: product.name }, { label: "Testing", value: test.label }, { label: "Versions", value: String(test.versions) }],
         warning: "It goes live and swipers start seeing it. Versions are locked once it is live.",
         confirmLabel: "Publish test",
+        deckId: test.id,
       };
     },
     async run(a, actor) {
@@ -181,6 +184,7 @@ export const ACTIONS: ActionDef[] = [
         lines: [{ label: "Product", value: product.name }, { label: "Testing", value: test.label }, { label: "Now", value: test.statusLabel }],
         warning: "It stops running. Results and the waitlist are kept.",
         confirmLabel: "Archive test",
+        deckId: test.id,
       };
     },
     async run(a, actor) {

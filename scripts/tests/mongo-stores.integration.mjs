@@ -487,6 +487,8 @@ describe("Mongo stores (integration)", { skip }, () => {
     await audit.addWatcherRun({ startedAt: now.toISOString(), finishedAt: new Date(now.getTime() + 800).toISOString(), ms: 800, decks: 2, checked: 2, decided: 1, errors: 0, failed: false });
     await audit.addWatcherRun({ startedAt: new Date(now.getTime() - 3_600_000).toISOString(), finishedAt: now.toISOString(), ms: 5, checked: 0, decided: 0, errors: 1, failed: true });
     assert.equal(await audit.countWatcherRuns(since), before + 1, "only runs since the cut-off");
+    const first = await audit.firstWatcherRunAt();
+    assert.ok(first && Date.parse(first) <= now.getTime() - 3_600_000, "the oldest logged run");
     const run = await WatcherRun.collection.findOne({ startedAt: now });
     assert.deepEqual([run.ms, run.decks, run.checked, run.decided, run.errors, run.failed], [800, 2, 2, 1, 0, false]);
 

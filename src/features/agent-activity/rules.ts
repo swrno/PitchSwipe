@@ -176,6 +176,21 @@ export function watcherRunRow(input: {
   };
 }
 
+/**
+ * The watcher-runs sentence. Runs are logged only since the run log started, so when it started inside the 24-hour
+ * window the count covers only the time since then, and the sentence says so instead of claiming a full day.
+ */
+export function watcherRunsLine(runs24h: number, logStartedAt: string | null, nowIso: string, when: (iso: string | null) => string | null): string {
+  const started = logStartedAt ? Date.parse(logStartedAt) : NaN;
+  if (!Number.isFinite(started)) return "No watcher run is logged yet.";
+  const dayAgo = Date.parse(nowIso) - 24 * 60 * 60 * 1000;
+  if (started > dayAgo) {
+    const at = when(logStartedAt);
+    return `${plural(runs24h, "run")} logged since the run log started${at ? ` (${at})` : ""}.`;
+  }
+  return `It ran ${plural(runs24h, "time")} in the last 24 hours.`;
+}
+
 /* Display ------------------------------------------------------------------------------------------------------ */
 
 const TOOL_LABELS: Record<string, string> = {

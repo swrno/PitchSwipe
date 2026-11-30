@@ -393,13 +393,15 @@ export function buildToolApproval(actor: Actor, flags: AgentFlags = AGENT_FLAGS_
       };
       if (!flags.writeActions) return deny(WRITE_ACTIONS_OFF);
       let reason: string;
+      let deckId: string | null = null;
       try {
-        const preview = await ACTION_BY_NAME[def.name].preview(input as Record<string, unknown>, actor);
-        reason = JSON.stringify(preview);
+        const { deckId: target, ...shown } = await ACTION_BY_NAME[def.name].preview(input as Record<string, unknown>, actor);
+        deckId = target ?? null;
+        reason = JSON.stringify(shown);
       } catch (error) {
         return deny(error instanceof Error ? error.message : "That cannot be done.");
       }
-      await logProposal(audit, { userId: actor.ownerId, tool: def.name, callId: options?.toolCallId, args: input, reuse: true });
+      await logProposal(audit, { userId: actor.ownerId, tool: def.name, callId: options?.toolCallId, deckId, args: input, reuse: true });
       return { type: "user-approval" as const, reason };
     }) as unknown as SingleToolApprovalFunction<never, never, never>;
   }
