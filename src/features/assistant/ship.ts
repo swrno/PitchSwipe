@@ -54,10 +54,27 @@ export interface ShipDeps {
   siteDomain?: (deck: WatchedDeck) => Promise<string | null>;
 }
 
+/**
+ * What the read-only views (review sheet, shipped view, the chat's proposals) need: read methods only and no Flagsmith
+ * admin port, so a caller holding these deps cannot write anything. ShipDeps is assignable to it.
+ */
+export interface ReviewDeps {
+  decks: Pick<DeckSource, "getForOwner">;
+  results: ResultsSource;
+  store: Pick<AssistantStore, "getShip">;
+  now?: () => Date;
+  insight?: ShipDeps["insight"];
+  siteDomain?: ShipDeps["siteDomain"];
+}
+
 export type Outcome<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
 const fail = (status: number, error: string): { ok: false; status: number; error: string } => ({ ok: false, status, error });
 
 const TEXT_NOUNS = new Set(["headline", "description", "reward", "price", "language"]);
+
+/** Whether shipDeck writes the winner's text as the flag's value for this kind of test (otherwise only the 100/0 weights). */
+export const writesText = (noun: string): boolean => TEXT_NOUNS.has(noun);
+
 const inFlight = new Set<string>();
 
 const activeShip = (s: ShipRecord | null): s is ShipRecord => s !== null && !s.undoneAt;
@@ -75,7 +92,7 @@ export function safeWriteError(error: unknown): string {
 }
 
 /** Data for the review sheet. Read only. */
-export async function getReview(deps: ShipDeps, ownerId: string, deckId: string): Promise<Outcome<ReviewView>> {
+export async function getReview(deps: ReviewDeps, ownerId: string, deckId: string): Promise<Outcome<ReviewView>> {
   const deck = await deps.decks.getForOwner(ownerId, deckId);
   if (!deck) return fail(404, "Test not found.");
   const ship = await deps.store.getShip(deckId);
@@ -101,7 +118,7 @@ export async function getReview(deps: ShipDeps, ownerId: string, deckId: string)
   };
 }
 
-export async function getShipped(deps: ShipDeps, ownerId: string, deckId: string): Promise<Outcome<ShippedView>> {
+export async function getShipped(deps: ReviewDeps, ownerId: string, deckId: string): Promise<Outcome<ShippedView>> {
   const deck = await deps.decks.getForOwner(ownerId, deckId);
   const ship = await deps.store.getShip(deckId);
   if (!deck || !ship || ship.ownerId !== ownerId) return fail(404, "Nothing shipped for this test.");

@@ -5,6 +5,7 @@
 import { getStore } from "@/features/decks/server/store";
 import { deckTitle, VARIABLE_NOUN, cardMetas } from "@/features/results/cards";
 import type { FlagsmithExperimentResults } from "@/types";
+import type { ExperimentResults } from "@/features/flagsmith/results";
 
 import type { ResultsSnapshot, WatchedDeck } from "../types";
 
@@ -126,34 +127,45 @@ export function createDeckSource(): DeckSource {
   };
 }
 
-export function createResultsSource(): ResultsSource {
+export interface ResultsSourceOptions {
+  /**
+   * Stamp Deck.watchedAt after each read (default true), which the watcher's quota guard (needsCheck) reads.
+   * The chat's read-only proposals pass false, so asking the chat never writes and never makes the watcher skip a deck.
+   */
+  markWatched?: boolean;
+}
+
+export function createResultsSource(opts: ResultsSourceOptions = {}): ResultsSource {
   return {
     async get(deck) {
       if (!deck.experimentId) return { results: null, swipers: null };
       const flagsmith = await import("@/features/flagsmith");
       const cardIds = Object.fromEntries(deck.cards.map((c) => [c.key, c.cardId]));
       let results: FlagsmithExperimentResults | null = null;
+      let detail: ExperimentResults | null = null;
       try {
-        results = (
-          await flagsmith.getExperimentResults(deck.experimentId, {
-            flagName: deck.flagName,
-            cardIds,
-            controlKey: deck.controlKey,
-            rewardMetricId: deck.rewardMetricId,
-          })
-        ).results;
+        const out = await flagsmith.getExperimentResults(deck.experimentId, {
+          flagName: deck.flagName,
+          cardIds,
+          controlKey: deck.controlKey,
+          rewardMetricId: deck.rewardMetricId,
+        });
+        results = out.results;
+        detail = out.parsed;
       } catch (error) {
         if (!flagsmith.isNotConfigured(error)) {
           console.error("assistant: could not read Flagsmith", error instanceof Error ? error.message : error);
         }
       }
-      try {
-        const { connectDb } = await import("@/shared/lib/db");
-        const { Deck } = await import("@/models");
-        await connectDb();
-        await Deck.updateOne({ _id: deck.deckId }, { $set: { watchedAt: new Date() } });
-      } catch {
-        // Not fatal: the deck is simply read again on the next tick.
+      if (opts.markWatched !== false) {
+        try {
+          const { connectDb } = await import("@/shared/lib/db");
+          const { Deck } = await import("@/models");
+          await connectDb();
+          await Deck.updateOne({ _id: deck.deckId }, { $set: { watchedAt: new Date() } });
+        } catch {
+          // Not fatal: the deck is simply read again on the next tick.
+        }
       }
       let swipers: number | null = null;
       try {
@@ -165,7 +177,7 @@ export function createResultsSource(): ResultsSource {
       } catch {
         swipers = null;
       }
-      return { results, swipers };
+      return { results, swipers, detail };
     },
   };
 }

@@ -197,11 +197,12 @@ function Review({ view, busy, onKeep, onApprove }: { view: ReviewView; busy: boo
           ))}
         </ol>
 
+        {/* Labelled plain "Insight": the line comes from code templates (results/insights.ts), not a model. */}
         {view.insight && (
           <p className="flex gap-3 rounded-2xl bg-accent-soft p-4 text-[0.95rem] md:p-3.5">
             <Sparkles className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden />
             <span>
-              <strong>AI insight:</strong> {view.insight}
+              <strong>Insight:</strong> {view.insight}
             </span>
           </p>
         )}

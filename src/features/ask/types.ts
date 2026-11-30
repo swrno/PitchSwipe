@@ -54,7 +54,90 @@ export type RenderedComponent =
   | TestTableCard
   | ComparisonCard
   | PageLinkCard
-  | DoneCard;
+  | DoneCard
+  | ShipProposalCard
+  | UndoProposalCard;
+
+/** One card of a test on a ship proposal. Every value is display text made by code from Flagsmith's own numbers; null = not reported. */
+export interface ProposalCardRow {
+  key: string;
+  /** "Headline B" */
+  label: string;
+  text: string;
+  isWinner: boolean;
+  isControl: boolean;
+  /** Flagsmith chance to beat the control, "96%". Null for the control (it cannot beat itself) or when Flagsmith sent none. */
+  chance: string | null;
+  /** Flagsmith identities on this card, "85". */
+  swipers: string | null;
+  /** Lift vs the control as Flagsmith reports it, "+12.0%". */
+  lift: string | null;
+  /** Its credible interval, "-3.1% to +25.0%". */
+  liftRange: string | null;
+}
+
+/**
+ * The approval card the propose_ship tool returns. It changes nothing: only a click on its Approve button calls the
+ * ship route (POST /api/decks/[id]/ship with approve: true), which re-reads Flagsmith before it ships.
+ */
+export interface ShipProposalCard {
+  kind: "shipProposal";
+  deckId: string;
+  productName: string;
+  /** "Headline test" */
+  title: string;
+  flagName: string;
+  decided: boolean;
+  alreadyShipped: boolean;
+  /** Decided and not shipped yet: only then the card offers Approve. */
+  canShip: boolean;
+  winnerKey: string | null;
+  winnerText: string | null;
+  headline: string;
+  /** "From Flagsmith experiment deck_x · 256 valid swipers" (the total is valid swipers in PitchSwipe's logs). */
+  fromLine: string;
+  /** When PitchSwipe read Flagsmith for this card (ISO). The card offers Approve only while this is recent. */
+  readAt: string;
+  cards: ProposalCardRow[];
+  /**
+   * Sample-ratio check on the split, from the same Flagsmith read. Null when it did not run (too few exposures) or no
+   * results came back: the card then says nothing about it rather than claim a check that never happened.
+   */
+  srm: { ok: boolean; text: string } | null;
+  /** What shipping does, in order (decided only). */
+  changes: string[];
+  /** Why nothing can ship yet (not decided, or already shipped). */
+  reasons: string[];
+  /** "Approve and ship B" */
+  confirmLabel: string;
+  /** The audit row of this proposal (agent-activity). Sent back with the Approve click; the ship route checks it is the user's own. */
+  agentActionId?: string;
+}
+
+/** The approval card the propose_undo tool returns. Only a click on "Undo ship" calls POST /api/decks/[id]/ship/undo. */
+export interface UndoProposalCard {
+  kind: "undoProposal";
+  deckId: string;
+  productName: string;
+  title: string;
+  flagName: string;
+  /** Shipped and not undone yet: only then the card offers Undo. */
+  canUndo: boolean;
+  winnerKey: string | null;
+  controlKey: string;
+  /** "Headline A" */
+  controlLabel: string;
+  headline: string;
+  /** "Approved by Arjun Sen at 14:05" */
+  approvedLine: string | null;
+  /** When PitchSwipe read the ship record for this card (ISO). The card offers Undo only while this is recent. */
+  readAt: string;
+  changes: string[];
+  reasons: string[];
+  confirmLabel: string;
+  /** The audit row of this proposal (agent-activity). Sent back with the Undo click; the undo route checks it is the user's own. */
+  agentActionId?: string;
+}
 
 /** Cards the account tools return. Every number is already display text made by code from tool data. */
 export interface KpiRowCard {

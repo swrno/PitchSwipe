@@ -8,6 +8,7 @@ import { Schema, model, models, type Model } from "mongoose";
 import { INDUSTRIES, ROLES, STATES, TEST_VARIABLES } from "@/shared/lib/lists";
 import {
   ACCOUNT_ROLES,
+  AGENT_ACTION_STATUSES,
   ANSWERS,
   ASSISTANT_EVENT_TYPES,
   AUDIENCE_WHO,
@@ -177,6 +178,9 @@ const assistantEventSchema = new Schema<Shape>({
   checksPassed: { type: Boolean, default: false },
   createdAt: { type: Date, default: Date.now },
 });
+// The watcher writes a "checked" row per live deck every 5 minutes; lastCheck and the Agent activity page's 24-hour
+// check count read by deck, type and time.
+assistantEventSchema.index({ deckId: 1, type: 1, createdAt: -1 });
 
 const walletSchema = new Schema<Shape>({
   userId: { ...ref("User"), required: true, unique: true },
@@ -235,6 +239,58 @@ askChatSchema.index({ chatId: 1 }, { unique: true });
 askChatSchema.index({ uid: 1, updatedAt: -1 });
 askChatSchema.index({ updatedAt: 1 }, { expireAfterSeconds: ASK_CHAT_TTL_SECONDS });
 
+// Ask PitchSwipe's audit log (src/features/agent-activity): one row per action the agent proposed, what the founder
+// answered, and the Flagsmith calls the approved step made. Rows are read back for the signed-in user only.
+const agentActionSchema = new Schema<Shape>(
+  {
+    userId: { type: ObjectId, ref: "User", required: true },
+    deckId: { type: ObjectId, ref: "Deck" },
+    tool: { type: String, required: true },
+    callId: { type: String },
+    args: { type: Schema.Types.Mixed, default: {} },
+    status: { type: String, enum: strings(AGENT_ACTION_STATUSES), required: true, default: "proposed" },
+    proposedAt: { type: Date },
+    approvedAt: { type: Date },
+    rejectedAt: { type: Date },
+    result: {
+      ok: { type: Boolean },
+      summary: { type: String, maxlength: 300 },
+      error: { type: String, maxlength: 300 },
+    },
+    flagsmithCalls: {
+      type: [{ _id: false, method: String, endpoint: String, status: Number, ms: Number, at: Date }],
+      default: [],
+    },
+    // Calls made after the recorder's list was full: counted, not listed.
+    flagsmithCallsDropped: { type: Number, min: 0 },
+    flagsmithMs: { type: Number, min: 0 },
+    totalMs: { type: Number, min: 0 },
+    // A later answer to the same ship or undo card (Approve after "Not now", or a retry): the card's first row.
+    followsId: { type: ObjectId, ref: "AgentAction" },
+  },
+  { collection: "agentActions", timestamps: true },
+);
+agentActionSchema.index({ userId: 1, createdAt: -1 });
+// A chat action is found again by its tool call id when the founder answers it.
+agentActionSchema.index({ userId: 1, callId: 1 });
+
+// One row per watcher run (GET/POST /api/cron/assistant). `errors` is a Mongoose reserved document name, so rows are
+// written with the driver (src/features/agent-activity/server/store.ts) and read lean; the schema keeps the indexes.
+const watcherRunSchema = new Schema<Shape>(
+  {
+    startedAt: { type: Date, required: true },
+    finishedAt: { type: Date, required: true },
+    ms: { type: Number, required: true, min: 0 },
+    decks: { type: Number, min: 0 },
+    checked: { type: Number, default: 0 },
+    decided: { type: Number, default: 0 },
+    errors: { type: Number, default: 0 },
+    failed: { type: Boolean, default: false },
+  },
+  { collection: "watcherRuns", suppressReservedKeysWarning: true },
+);
+watcherRunSchema.index({ startedAt: -1 });
+
 function getModel(name: string, schema: Schema<Shape>): Model<Shape> {
   return models[name] || model(name, schema);
 }
@@ -251,6 +307,8 @@ export const Wallet = getModel("Wallet", walletSchema);
 export const Credits = getModel("Credits", creditsSchema);
 export const ProductMember = getModel("ProductMember", productMemberSchema);
 export const AskChat = getModel("AskChat", askChatSchema);
+export const AgentAction = getModel("AgentAction", agentActionSchema);
+export const WatcherRun = getModel("WatcherRun", watcherRunSchema);
 
 export const modelNames = [
   "User",
@@ -265,4 +323,6 @@ export const modelNames = [
   "Credits",
   "ProductMember",
   "AskChat",
+  "AgentAction",
+  "WatcherRun",
 ] as const;

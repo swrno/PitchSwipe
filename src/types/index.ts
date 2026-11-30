@@ -28,6 +28,10 @@ export type AudienceWho = (typeof AUDIENCE_WHO)[number];
 export const ASSISTANT_EVENT_TYPES = ["checked", "decided", "approved", "shipped", "undone"] as const;
 export type AssistantEventType = (typeof ASSISTANT_EVENT_TYPES)[number];
 
+/** An Ask PitchSwipe action the agent proposed: waiting for the founder, approved by them, or turned down. */
+export const AGENT_ACTION_STATUSES = ["proposed", "approved", "rejected"] as const;
+export type AgentActionStatus = (typeof AGENT_ACTION_STATUSES)[number];
+
 export interface User {
   _id: ObjectIdString;
   /** Firebase Authentication uid. Unique. */
@@ -185,6 +189,56 @@ export interface AssistantEvent {
   swipers: number;
   checksPassed: boolean;
   createdAt: Date;
+}
+
+/**
+ * Audit row for one action Ask PitchSwipe proposed (a chat action, or a ship or undo proposal card): what the founder
+ * answered and, once approved, the Flagsmith calls the step made and how long it took. Every number is measured.
+ */
+export interface AgentAction {
+  _id: ObjectIdString;
+  /** The signed-in founder's users._id (never a display name). */
+  userId: ObjectIdString;
+  deckId?: ObjectIdString;
+  tool: string;
+  /** The AI SDK tool call id, when there is one. */
+  callId?: string;
+  /** The tool's arguments, with secret-looking keys dropped and the size capped. */
+  args: Record<string, unknown>;
+  status: AgentActionStatus;
+  proposedAt?: Date;
+  approvedAt?: Date;
+  rejectedAt?: Date;
+  result?: { ok: boolean; summary?: string; error?: string };
+  /** Endpoints have the environment key and key-like segments replaced. */
+  flagsmithCalls: { method: string; endpoint: string; status: number; ms: number; at: Date }[];
+  /** Calls made after the recorder's list was full: counted, not listed. */
+  flagsmithCallsDropped?: number;
+  /** Sum of the listed calls' ms (absent when some calls were not listed). */
+  flagsmithMs?: number;
+  /** Approval to done. */
+  totalMs?: number;
+  /** A later answer to the same ship or undo card: the card's first row. */
+  followsId?: ObjectIdString;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** One run of the 5-minute watcher (GET/POST /api/cron/assistant). */
+export interface WatcherRun {
+  _id: ObjectIdString;
+  startedAt: Date;
+  finishedAt: Date;
+  ms: number;
+  /** Watchable decks this run; absent when the run failed before it listed them. */
+  decks?: number;
+  /** "checked" events written this run. */
+  checked: number;
+  /** "decided" events written this run (alerts raised). */
+  decided: number;
+  /** Decks whose check failed, plus one when the whole run failed. */
+  errors: number;
+  failed: boolean;
 }
 
 export interface Wallet {

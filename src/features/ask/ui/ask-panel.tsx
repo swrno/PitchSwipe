@@ -18,6 +18,8 @@ import { Markdown } from "./ask-markdown";
 import { followUps, type Chip } from "./follow-ups";
 import { RenderComponent, DoneCard } from "./ask-parts";
 import { currentThemeInfo, isActionTool, isClientTool, runClientTool } from "./client-tools";
+import { notDoneLine } from "./action-outcome";
+import type { AskOpenRequest } from "./ask-events";
 import { Skeleton } from "@/shared/ui/skeleton";
 
 const MAX_QUESTION = 500;
@@ -82,7 +84,12 @@ const TOOL_LABELS: Record<string, [string, string]> = {
   open_page: ["Opening the page", "Opened the page"],
   open_download: ["Preparing your download", "Started your download"],
   set_theme: ["Changing the theme", "Changed the theme"],
+  propose_ship: ["Checking the test with Flagsmith", "Checked the test with Flagsmith"],
+  propose_undo: ["Checking what was shipped", "Checked what was shipped"],
 };
+
+/** Proposal cards are the answer itself (an approval card), never folded away like a lookup. */
+const PROPOSAL_TOOLS = new Set(["propose_ship", "propose_undo"]);
 
 function ToolLine({ part }: { part: ToolPartLike }) {
   const out = part.output as { error?: string; ok?: boolean } | undefined;
@@ -151,9 +158,9 @@ function ActionCard({ part, onAnswer }: { part: ToolPartLike; onAnswer: (id: str
       </p>
     );
   }
-  if (state === "output-denied" || (state === "approval-responded" && part.approval?.approved === false)) {
-    return <p className="rounded-2xl bg-muted px-3.5 py-3 text-sm text-muted-foreground">Cancelled. Nothing was changed.</p>;
-  }
+  // Cancelled by the user, or approved by the user and then refused by the server (for example read-only mode).
+  const notDone = notDoneLine(part);
+  if (notDone) return <p className="rounded-2xl bg-muted px-3.5 py-3 text-sm text-muted-foreground">{notDone}</p>;
   if (state !== "approval-requested" && state !== "approval-responded") {
     return (
       <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -226,7 +233,7 @@ function AssistantMessage({ message, onAnswer, onApproveAll }: { message: UIMess
         if (isActionTool(name)) return <ActionCard key={i} part={p} onAnswer={onAnswer} />;
         const card = (p.output as { card?: RenderedComponent } | undefined)?.card;
         const showCard = card && p.state === "output-available";
-        if (showCard && hasAction) {
+        if (showCard && hasAction && !PROPOSAL_TOOLS.has(name)) {
           return (
             <details key={i} className="group space-y-2">
               <summary className="cursor-pointer list-none text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
@@ -417,7 +424,12 @@ function RecentRow({ chat, onOpen, onDelete }: { chat: SavedChat; onOpen: () => 
   );
 }
 
-export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: () => void; pathname: string }) {
+/** A prompt another screen asked the panel to send once (see ask-events.ts). `id` tells requests apart. */
+export interface AskPanelRequest extends AskOpenRequest {
+  id: number;
+}
+
+export function AskPanel({ open, onClose, pathname, request }: { open: boolean; onClose: () => void; pathname: string; request?: AskPanelRequest | null }) {
   const router = useRouter();
   const { user } = useAuth();
   const uid = user?.uid ?? null;
@@ -511,6 +523,9 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
   const [picked, setPicked] = React.useState<MentionChoice[]>([]);
   const [mentionIdx, setMentionIdx] = React.useState(0);
   const restoredFor = React.useRef<string | null>(null);
+  /** A saved chat still loading from the server: a requested prompt waits for it, so the load cannot replace the message. */
+  const restoring = React.useRef<Promise<unknown> | null>(null);
+  const sentRequest = React.useRef<number | null>(null);
 
   const refreshRecent = React.useCallback(() => {
     loadChats().then(setRecent).catch(() => setRecent([]));
@@ -547,7 +562,7 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
       if (cached.length) setMessages(cached);
       else if (id) {
         let cancelled = false;
-        loadChat(id).then((saved) => !cancelled && saved?.length && setMessages(saved)).catch(() => undefined);
+        restoring.current = loadChat(id).then((saved) => !cancelled && saved?.length && setMessages(saved)).catch(() => undefined);
         return () => {
           cancelled = true;
         };
@@ -569,6 +584,18 @@ export function AskPanel({ open, onClose, pathname }: { open: boolean; onClose: 
   React.useEffect(() => {
     if (uid && restoredFor.current === uid && status === "ready") saveStored(uid, messages);
   }, [uid, messages, status]);
+
+  // A prompt from another screen ("Ask PitchSwipe to review"): sent once, after the chat is restored, with its test as
+  // the @mention. It only asks: the answer is a proposal card, and only the user's click on it can ship.
+  React.useEffect(() => {
+    if (!request || !uid || busy || sentRequest.current === request.id) return;
+    sentRequest.current = request.id;
+    void Promise.resolve(restoring.current).then(() => {
+      setLiveMentions([{ kind: request.mention.kind, id: request.mention.id }]);
+      setView("chat");
+      void sendMessage({ text: request.prompt.slice(0, MAX_QUESTION) });
+    });
+  }, [request, uid, busy, sendMessage]);
 
   // Saved chats: load when the panel opens and again after each finished answer.
   React.useEffect(() => {

@@ -37,7 +37,7 @@ Depends: WP0.
 
 ## WP6 — Flagsmith experiment engine  (spec 06; spec 02 §5.13/5.15)  **critical path**
 Create flag `deck_<id>` + experiment, start; identity `<deckId>:<guid>` with `source` trait; events `reward_claim`, `answer_positive`; results fetch (`POST …/results/refresh/` then `GET …/results/`, ≤ every 5 min) with SRM + 95% rule; **complete** experiment (`POST …/experiments/{id}/complete/` — verify on day 1) and set flag weights to 100/0; undo restores previous weights; archive. Include README script verifying the lifecycle (create → start → read → complete → roll out → undo).
-Platform flags: `paid_swiping`, `boost_enabled`, `language_cards`, `assistant_ship`, remote config `check_card_rate`.
+Platform flags: `paid_swiping`, `boost_enabled`, `language_cards`, `agent_write_actions`, `agent_ship_proposals`, remote config `check_card_rate`.
 Depends: WP0.
 
 ## WP7 — Results, who swiped, deck switcher  (spec 02, 05; designs F7, F10, F10b)

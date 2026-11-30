@@ -22,6 +22,9 @@ const RULES: { re: RegExp; tools: string[] }[] = [
   { re: /\b(rename|update|change|edit|set)\b.*\b(product|name|category|industry|audience|target)\b|\b(product|audience|category)\b.*\b(rename|update|change|edit)\b/i, tools: ["update_product", ...LOOKUP] },
   { re: /\b(draft|test idea|new test|create (a )?test|headline test|price test|versions?)\b/i, tools: ["create_test_draft", "draft_deck", ...LOOKUP] },
   { re: /\bpublish|go live|launch\b/i, tools: ["publish_test", ...LOOKUP] },
+  // Proposals only: the user ships or undoes by clicking the card the tool returns.
+  { re: /\b(ship|ships|shipping|shipped|winner|winning|roll ?out|rolling out|approve|approval|go with|review)\b/i, tools: ["propose_ship", ...LOOKUP] },
+  { re: /\b(undo|undone|revert|reverting|roll ?back|rolling back|switch (it )?back|unship)\b/i, tools: ["propose_undo", ...LOOKUP] },
   { re: /\barchive|archived?\b/i, tools: ["archive_test", ...LOOKUP] },
   { re: /\b(invite|co-?founders?|team|teammate|partner)\b/i, tools: ["invite_cofounder", "remove_cofounder", ...LOOKUP] },
   { re: /\b(remove|kick|revoke)\b.*\b(co-?founder|member|team)\b/i, tools: ["remove_cofounder", ...LOOKUP] },

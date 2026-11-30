@@ -11,6 +11,8 @@ import type { RenderedComponent } from "@/features/ask/types";
 import { plural } from "@/shared/lib/plural";
 import { cn } from "@/shared/lib/utils";
 
+import { ShipProposal, UndoProposal } from "./proposal-card";
+
 /** Card counts arrive as formatted strings ("1,200"); "1 test", "2 tests". */
 const num = (s: string): number => Number(s.replace(/,/g, "")) || 0;
 
@@ -319,5 +321,9 @@ export function RenderComponent({ c }: { c: RenderedComponent }) {
       return <PageLink c={c} />;
     case "done":
       return <DoneCard c={c} />;
+    case "shipProposal":
+      return <ShipProposal c={c} />;
+    case "undoProposal":
+      return <UndoProposal c={c} />;
   }
 }

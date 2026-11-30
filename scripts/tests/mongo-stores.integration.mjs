@@ -1,4 +1,4 @@
-// Opt-in integration test for the MongoDB store adapters (decks, swipe, claims) against a real server.
+// Opt-in integration test for the MongoDB store adapters (decks, swipe, claims, agent activity) against a real server.
 //
 //   MONGODB_TEST_URI=mongodb://127.0.0.1:27017/pitchswipe_it_local npm run test:mongo
 //
@@ -40,7 +40,8 @@ const { createMongoStore } = await import("../../src/features/decks/server/store
 const { EDIT_LOCK_TTL_MS, PUBLISH_CLAIM_TTL_MS, isPublishClaimed } = await import("../../src/features/decks/server/store.ts");
 const { createMongoSwipeStore } = await import("../../src/features/swipe/server/store-mongo.ts");
 const { createMongoClaimsStore } = await import("../../src/features/claims/server/store-mongo.ts");
-const { Card, Claim, Deck, Product, Response } = await import("../../src/models/index.ts");
+const { createMongoAgentActivityStore } = await import("../../src/features/agent-activity/server/store.ts");
+const { AgentAction, AssistantEvent, Card, Claim, Deck, Product, Response, WatcherRun } = await import("../../src/models/index.ts");
 
 /** Throws unless the live connection is on a pitchswipe_it_ database. Called before any write and before the drop. */
 function assertTestDb() {
@@ -401,6 +402,141 @@ describe("Mongo stores (integration)", { skip }, () => {
     await swipe.markExposed("not-an-id"); // ignored, no throw
     const stats = await store.deckStats(owner, [deck._id]);
     assert.equal(stats[deck._id].swipers, 1);
+  });
+
+  it("agent activity: proposals, answers, card clicks and finished steps, own rows only", { timeout: 60_000 }, async () => {
+    await Promise.all([AgentAction, WatcherRun, AssistantEvent].map((model) => model.init()));
+    const audit = createMongoAgentActivityStore();
+    const me = new mongoose.Types.ObjectId().toHexString();
+    const other = new mongoose.Types.ObjectId().toHexString();
+    const deckId = new mongoose.Types.ObjectId().toHexString();
+    const at = new Date();
+
+    // One row per tool call id across the approval function's two runs ($setOnInsert upsert).
+    const callId = `call-${RUN}`;
+    const a = await audit.propose({ userId: me, tool: "create_product", callId, args: { name: "IT" }, reuse: true, at });
+    assert.equal(await audit.propose({ userId: me, tool: "create_product", callId, args: { name: "IT" }, reuse: true, at }), a);
+    assert.equal(await AgentAction.countDocuments({ userId: me, callId }), 1);
+    const raw = await AgentAction.collection.findOne({ _id: oid(a) });
+    assert.deepEqual([String(raw.userId), raw.status, raw.args.name, raw.proposedAt instanceof Date, raw.createdAt instanceof Date], [me, "proposed", "IT", true, true]);
+
+    // approveCall flips that row; another user's call id is not theirs.
+    assert.equal(await audit.markRefused({ userId: other, tool: "create_product", callId, error: "x", at }), false);
+    assert.equal(await audit.approveCall({ userId: me, tool: "create_product", callId, args: {}, at }), a);
+    assert.equal((await AgentAction.collection.findOne({ _id: oid(a) })).status, "approved");
+    // markRefused never creates a row.
+    assert.equal(await audit.markRefused({ userId: me, tool: "create_product", callId: `none-${RUN}`, error: "x", at }), false);
+    assert.equal(await AgentAction.countDocuments({ callId: `none-${RUN}` }), 0);
+    const refusedId = await audit.propose({ userId: me, tool: "publish_test", callId: `r-${RUN}`, args: {}, reuse: true, at });
+    assert.equal(await audit.markRefused({ userId: me, tool: "publish_test", callId: `r-${RUN}`, error: "Read-only.", at }), true);
+    const refused = await AgentAction.collection.findOne({ _id: oid(refusedId) });
+    assert.deepEqual([refused.status, refused.result.ok, refused.result.error], ["approved", false, "Read-only."]);
+
+    // Card proposals: claim only for this user, deck, tool, winner and status.
+    const ship = await audit.propose({ userId: me, tool: "propose_ship", callId: `s-${RUN}`, deckId, args: { deck: deckId, winnerKey: "B" }, at });
+    const click = { id: ship, userId: me, deckId, tool: "propose_ship", winnerKey: "B", at };
+    for (const wrong of [{ userId: other }, { deckId: new mongoose.Types.ObjectId().toHexString() }, { tool: "propose_undo" }, { winnerKey: "C" }, { id: "not-an-id" }]) {
+      assert.equal(await audit.claim({ ...click, ...wrong }), null, JSON.stringify(wrong));
+    }
+    assert.equal(await audit.followUp(click), null, "an open proposal is claimed, not followed up");
+    assert.equal(await audit.claim(click), ship);
+    assert.equal(await audit.claim(click), null, "claimed once");
+    // Approved without a successful result: a later click gets its own row pointing back.
+    const retry = await audit.followUp(click);
+    assert.ok(retry && retry !== ship);
+    const retryRaw = await AgentAction.collection.findOne({ _id: oid(retry) });
+    assert.deepEqual([retryRaw.status, String(retryRaw.followsId), String(retryRaw.deckId), retryRaw.args.winnerKey, "proposedAt" in retryRaw], ["approved", ship, deckId, "B", false]);
+    const call = { method: "PUT", endpoint: "/api/v1/environments/{e}/featurestates/7/", status: 200, ms: 120, at: at.toISOString() };
+    await audit.finish(ship, { result: { ok: true, summary: "B is live" }, flagsmithCalls: [call], flagsmithCallsDropped: 2, flagsmithMs: null, totalMs: 900 });
+    assert.equal(await audit.followUp(click), null, "a proposal that shipped takes no more clicks");
+
+    // Not now: by id, only among the card tools, only this user's open row.
+    const undo = await audit.propose({ userId: me, tool: "propose_undo", deckId, args: { deck: deckId }, at });
+    assert.equal(await audit.reject(other, { id: undo, tools: ["propose_ship", "propose_undo"] }, at), false);
+    const openChat = await audit.propose({ userId: me, tool: "set_website", callId: `w-${RUN}`, args: {}, reuse: true, at });
+    assert.equal(await audit.reject(me, { id: openChat, tools: ["propose_ship", "propose_undo"] }, at), false, "an open chat action's row is not a card's");
+    assert.equal((await AgentAction.collection.findOne({ _id: oid(openChat) })).status, "proposed");
+    assert.equal(await audit.reject(me, { id: undo, tools: ["propose_ship", "propose_undo"] }, at), true);
+    assert.equal(await audit.reject(me, { id: undo, tools: ["propose_ship", "propose_undo"] }, at), false, "answered once");
+    const undoLater = await audit.followUp({ id: undo, userId: me, deckId, tool: "propose_undo", at });
+    assert.ok(undoLater, "Approve after Not now gets its own row");
+    assert.equal((await AgentAction.collection.findOne({ _id: oid(undo) })).status, "rejected", "the Not now is kept");
+    // reject by call id (a chat answer).
+    const declined = await audit.propose({ userId: me, tool: "remove_website", callId: `d-${RUN}`, args: {}, reuse: true, at });
+    assert.equal(await audit.reject(me, { callId: `d-${RUN}`, tool: "remove_website" }, at), true);
+    assert.equal((await AgentAction.collection.findOne({ _id: oid(declined) })).status, "rejected");
+
+    await audit.propose({ userId: other, tool: "create_product", args: {}, at: new Date(Date.now() + 1_000) });
+    const rows = await audit.list(me, 100);
+    assert.ok(rows.length >= 8 && rows.every((r) => r.userId === me), "own rows only");
+    for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].createdAt >= rows[i].createdAt, "newest first");
+    const shipped = rows.find((r) => r.id === ship);
+    assert.deepEqual(
+      [shipped.status, shipped.deckId, shipped.flagsmithCalls, shipped.flagsmithCallsDropped, shipped.flagsmithMs, shipped.totalMs, shipped.result, shipped.followsId],
+      ["approved", deckId, [call], 2, null, 900, { ok: true, summary: "B is live" }, null],
+    );
+    assert.equal(rows.find((r) => r.id === retry).followsId, ship);
+    assert.deepEqual(await audit.list("not-an-id", 10), []);
+  });
+
+  it("agent activity: watcher runs and the 24-hour check count", { timeout: 60_000 }, async () => {
+    const audit = createMongoAgentActivityStore();
+    const since = new Date(Date.now() - 60_000);
+    const before = await audit.countWatcherRuns(since);
+    const now = new Date();
+    await audit.addWatcherRun({ startedAt: now.toISOString(), finishedAt: new Date(now.getTime() + 800).toISOString(), ms: 800, decks: 2, checked: 2, decided: 1, errors: 0, failed: false });
+    await audit.addWatcherRun({ startedAt: new Date(now.getTime() - 3_600_000).toISOString(), finishedAt: now.toISOString(), ms: 5, checked: 0, decided: 0, errors: 1, failed: true });
+    assert.equal(await audit.countWatcherRuns(since), before + 1, "only runs since the cut-off");
+    const run = await WatcherRun.collection.findOne({ startedAt: now });
+    assert.deepEqual([run.ms, run.decks, run.checked, run.decided, run.errors, run.failed], [800, 2, 2, 1, 0, false]);
+
+    const d1 = new mongoose.Types.ObjectId();
+    const d2 = new mongoose.Types.ObjectId();
+    const d3 = new mongoose.Types.ObjectId();
+    const event = (deckId, type, createdAt) => ({ deckId, type, createdAt, chanceBest: [], swipers: 0, checksPassed: true });
+    await AssistantEvent.collection.insertMany([
+      event(d1, "checked", now),
+      event(d1, "checked", now),
+      event(d1, "decided", now),
+      event(d2, "checked", now),
+      event(d2, "checked", new Date(now.getTime() - 2 * 86_400_000)),
+      event(d3, "checked", now),
+    ]);
+    assert.deepEqual(await audit.countChecks([String(d1), String(d2), "not-an-id"], new Date(now.getTime() - 86_400_000)), { checks: 3, tests: 2 });
+    assert.deepEqual(await audit.countChecks([], since), { checks: 0, tests: 0 });
+    const indexes = await AssistantEvent.collection.indexes();
+    assert.ok(indexes.some((i) => JSON.stringify(i.key) === JSON.stringify({ deckId: 1, type: 1, createdAt: -1 })), "the check count's index exists");
+  });
+
+  it("agent activity: decided, shipped and undone events for the decided-to-shipped measure", { timeout: 60_000 }, async () => {
+    const audit = createMongoAgentActivityStore();
+    const d1 = new mongoose.Types.ObjectId();
+    const d2 = new mongoose.Types.ObjectId();
+    const elsewhere = new mongoose.Types.ObjectId();
+    const t0 = new Date("2026-11-30T08:00:00Z");
+    const later = (min) => new Date(t0.getTime() + min * 60_000);
+    const event = (deckId, type, createdAt) => ({ deckId, type, createdAt, chanceBest: [], swipers: 0, checksPassed: true });
+    await AssistantEvent.collection.insertMany([
+      event(d1, "shipped", later(26)),
+      event(d1, "checked", later(1)),
+      event(d1, "decided", later(0)),
+      event(d1, "approved", later(26)),
+      event(d2, "decided", later(5)),
+      event(d2, "undone", later(40)),
+      event(elsewhere, "decided", later(2)),
+    ]);
+    const rows = await audit.listShipEvents([String(d1), String(d2), "not-an-id"]);
+    assert.deepEqual(
+      rows.map((r) => [r.deckId, r.type, r.at]),
+      [
+        [String(d1), "decided", later(0).toISOString()],
+        [String(d2), "decided", later(5).toISOString()],
+        [String(d1), "shipped", later(26).toISOString()],
+        [String(d2), "undone", later(40).toISOString()],
+      ],
+      "only these decks' decided, shipped and undone events, oldest first",
+    );
+    assert.deepEqual(await audit.listShipEvents([]), []);
   });
 
   // Runs last: every store call above has run by now. Mongoose reports deprecated options (such as `new: true` on

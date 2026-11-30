@@ -8,7 +8,7 @@ import { isIndustry, isRole, isState } from "@/shared/lib/lists";
 import { QUALITY, isCounting } from "@/features/quality";
 import { qualityCheckEnabled, swiperCounts } from "@/features/quality/switch";
 import { limitKey, limitRequest } from "@/shared/lib/ratelimit";
-import { AssistantEvent, Card, Claim, Credits, Deck, Product, ProductMember, Response as ResponseModel, Site, User, Wallet } from "@/models";
+import { AgentAction, AssistantEvent, Card, Claim, Credits, Deck, Product, ProductMember, Response as ResponseModel, Site, User, Wallet } from "@/models";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -149,6 +149,8 @@ export async function POST(request: Request) {
  *  - assistantAlerts, assistantShips (native collections, src/features/assistant/server/store.ts): rows whose ownerId is the
  *            user's id or whose _id is one of the user's deck ids. Ship rows carry the founder's name (approvedBy)
  *            and Flagsmith snapshots. Matching by owner also catches rows whose deck is already gone.
+ *  - AgentAction { userId: user._id }  the Ask PitchSwipe audit log (src/features/agent-activity): tool arguments
+ *            (product names, website domains, a co-founder's email) and results.
  *  - User    { firebaseUid }  deleted last of the Mongo steps, because every other key is derived from it.
  *  - The Firebase Authentication user (firebase-admin auth().deleteUser).
  *
@@ -245,6 +247,7 @@ export async function DELETE(request: Request) {
       await Promise.all([
         Wallet.collection.deleteMany({ userId }),
         Credits.deleteMany({ ownerId: userId }),
+        AgentAction.deleteMany({ userId }),
         emails.length > 0 ? Claim.deleteMany({ email: { $in: emails } }) : Promise.resolve(),
       ]);
       await User.deleteOne({ _id: userId });

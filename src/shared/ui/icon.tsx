@@ -1,6 +1,6 @@
 import * as React from "react";
 import { UserRound,
-  Activity, BarChart3, Briefcase, CheckCircle2, CircleDot, Clock, CreditCard, Eye, Filter, FlaskConical, Globe, Heart, History,
+  Activity, BarChart3, Bot, Briefcase, CheckCircle2, CircleDot, Clock, CreditCard, Eye, Filter, FlaskConical, Globe, Heart, History,
   Home, IndianRupee, Layers, LayoutDashboard, Loader2, Mail, MapPin, Package, Palette, PencilLine, Settings, Share2, Sparkles,
   Split, Target, ThumbsUp, TrendingUp, Trophy, UserCheck, UserPlus, Users, Wallet,
   type LucideIcon,
@@ -27,6 +27,8 @@ export const ICONS = {
   profile: UserRound,
   appearance: Palette,
   plan: CreditCard,
+  agentActivity: Bot,
+  measured: Clock,
   newTest: Sparkles,
   results: BarChart3,
   whoSwiped: Users,

@@ -6,7 +6,7 @@ Every call shape below was reconciled against Flagsmith/flagsmith `main` at SHA 
 
 | File | Purpose |
 |---|---|
-| `admin.ts` | Flag and experiment lifecycle: publish (create and start), results, complete with a rollout decision, ship (text and 100/0), undo, archive |
+| `admin.ts` | Flag and experiment lifecycle: publish (create and start), results, complete with a rollout decision, ship (text and 100/0), undo, archive. Also on/off platform features for the setup script (create, switch on or off) |
 | `client.ts` | Identities (`<deckId>:<guid>` plus a `source` trait, read `variant`), events (`$flag_exposure`, `reward_claim`, `answer_positive`), platform flags |
 | `results.ts` | Parser for the real results payload (`ResultsSummary`). Maps `"control"` to the control card. |
 | `weights.ts`, `state.ts` | Pure weight maths (rows carry their ids); refresh guard (5 minutes per experiment) and snapshot store |
@@ -29,6 +29,46 @@ Optional:
 Event timestamps are always integer milliseconds; Flagsmith rejects anything before 2020-01-01 in ms, so seconds never work. The old `FLAGSMITH_EVENT_TIMESTAMP_UNIT` option is gone.
 
 When the admin key is unset, every admin method throws `FlagsmithNotConfigured` (check with `isNotConfigured(e)` or `isAdminConfigured(loadConfig())`), and `GET /api/flags` falls back to defaults.
+
+## Platform flags
+
+`getPlatformFlags()` reads `GET /api/v1/flags/` with the environment key, `parsePlatformFlags` maps the answer (an on/off flag's value is its `enabled` state), and `GET /api/flags` serves the result, or `PLATFORM_FLAG_DEFAULTS` when Flagsmith is not configured or fails. `paid_swiping`, `boost_enabled`, `language_cards` and `check_card_rate` keep their defaults when missing.
+
+Two standard (on/off) features switch the tools of the chat agent, Ask PitchSwipe. The script below creates them **on**. They **fail closed**: a flag that is missing from Flagsmith's answer or disabled is off, and so are both when Flagsmith cannot be read (an error, no answer within 3 s, or no `NEXT_PUBLIC_FLAGSMITH_ENV_KEY`).
+
+| Flag | Default | Off switches off |
+|---|---|---|
+| `agent_write_actions` | on (created enabled) | Every action tool: `create_product`, `update_product`, `create_test_draft`, `publish_test`, `archive_test`, `invite_cofounder`, `remove_cofounder`, `set_website`, `remove_website`, and both proposals. The chat is read-only: asked to create, publish, archive, ship or undo, it says it is in read-only mode, and it still answers questions. |
+| `agent_ship_proposals` | on (created enabled) | `propose_ship` and `propose_undo` only. The other actions stay. |
+
+How the chat enforces them (`src/features/ask/server/agent-flags.ts`, `registry.ts`, `chat.ts`):
+- `getAgentFlags()` reads them through `getPlatformFlags()`, the same client and read as `GET /api/flags`. A good read is cached for 60 s per server instance and a failed one for 10 s, so the tool list and the prompt follow a switch within about a minute.
+- `runChat` reads them once per request. Tools they switch off are not registered, the system prompt says the chat is read-only, and every action approval is denied while `agent_write_actions` is off.
+- Each action and each proposal reads them again right before it runs, so an approval answered after the switch went off is refused with "Write actions are switched off (read-only mode)." An action's re-read is fresh (`getAgentFlags({ fresh: true })` skips a cached good read), so once `agent_write_actions` is off in Flagsmith the next approved action is refused without waiting for the cache. Its card then says "Not done. Nothing was changed." Proposals change nothing and use the cache.
+- They only take tools away from the agent. Shipping and undo stay a human click on the approval card or the Review and ship screen (`POST /api/decks/[id]/ship` with `approve: true`, `POST /api/decks/[id]/ship/undo`), and those routes do not read these flags.
+
+Create them, or switch them for a live demo, with `scripts/flagsmith-agent-flags.mjs`. It needs the three admin variables above, is a dry run (reads only) unless you pass `--yes`, and prints flag names and on/off states, never keys. Use `--env-file=.env.local` if that is where your keys are.
+
+```
+# What exists, and what it would do (reads only)
+node --env-file=.env --import ./scripts/register-ts.mjs scripts/flagsmith-agent-flags.mjs
+
+# Create the missing flags, enabled
+node --env-file=.env --import ./scripts/register-ts.mjs scripts/flagsmith-agent-flags.mjs --yes
+
+# Kill switch: the chat goes read-only, then back
+node --env-file=.env --import ./scripts/register-ts.mjs scripts/flagsmith-agent-flags.mjs --set agent_write_actions=off --yes
+node --env-file=.env --import ./scripts/register-ts.mjs scripts/flagsmith-agent-flags.mjs --set agent_write_actions=on --yes
+
+# Only the ship and undo proposals
+node --env-file=.env --import ./scripts/register-ts.mjs scripts/flagsmith-agent-flags.mjs --set agent_ship_proposals=off --yes
+```
+
+The script creates a feature only when the project has none with that name. `--set` changes only the enabled state in the environment that `NEXT_PUBLIC_FLAGSMITH_ENV_KEY` names (`PATCH environments/{e}/featurestates/{id}/ {feature, enabled}`), and refuses multivariate (deck) flags and archived features. At the end it prints what the app's own read returns. Switching a flag in the Flagsmith dashboard has the same effect.
+
+## Call recorder (agent audit log)
+
+`server/recorder.ts` notes Flagsmith HTTP calls for the Agent activity page (`src/features/agent-activity`). `runWithFlagsmithRecorder(fn)` runs `fn` in an AsyncLocalStorage scope; `FlagsmithAdmin.call` and the client's `call` and `postEvents` report `{ method, endpoint, status, ms, at }` to the scope they run in. The endpoint has no origin, the environment key is `{e}`, and any key-like segment or query value (or an exact known key) is `{key}` (rules in `redact.ts`, which also has `redactText` for stored error text: a `FlagsmithApiError` message repeats the admin path and its key). A scope lists at most 50 calls; later ones are counted in `dropped`, never silently lost. Outside a scope nothing is recorded and the call is the plain request. Recording never throws and never changes a call: the same response comes back, and a failed call throws its own error (noted with status 0 when no response came back). Only the approved step of an agent action, and a ship or undo clicked on an Ask PitchSwipe card, run inside a recorder. `tests/recorder.test.ts` covers the scope, redaction and pass-through.
 
 ## Flow and the call each step sends
 
