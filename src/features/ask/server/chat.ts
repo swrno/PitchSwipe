@@ -11,6 +11,8 @@
  *  - Switches: the agent's Flagsmith flags (agent-flags.ts) are read once per request. With agent_write_actions off the
  *    chat is read-only (no action or proposal tools, and the prompt says so); with agent_ship_proposals off there are
  *    no proposals.
+ *  - Audit: approval requests, approved runs and turned-down answers are written to the agent audit log
+ *    (src/features/agent-activity) through `run.audit`; a failed write never changes the turn.
  */
 import { MockLanguageModelV4 } from "ai/test";
 import { convertToModelMessages, generateText, stepCountIs, streamText, type LanguageModel, type StreamTextTransform, type TextStreamPart, type ToolApprovalConfiguration, type ToolSet, type UIMessage } from "ai";
@@ -24,9 +26,10 @@ import { MAX_QUESTION, askInput } from "../prompt";
 import { COMPONENT_NAMES, type AskToolCtx } from "../types";
 import { pickTools, resumedTools } from "./router";
 import { guardText, repairPrompt, type Repair } from "./salvage";
-import { ACTION_TOOL_NAMES, CLIENT_TOOL_NAMES, PROPOSE_TOOL_NAMES, approvalSecret, buildChatTools, buildToolApproval, newRun, type ChatRun } from "./registry";
+import { ACTION_TOOL_NAMES, CLIENT_TOOL_NAMES, PROPOSE_TOOL_NAMES, approvalSecret, auditOf, buildChatTools, buildToolApproval, newRun, type ChatRun } from "./registry";
 import type { Actor, PageInfo } from "./account";
 import { AGENT_FLAGS_OFF, getAgentFlags, proposalsOn, type AgentFlags, type AgentFlagsReader } from "./agent-flags";
+import { logRejections, type AuditStore } from "@/features/agent-activity/server/audit";
 
 export { buildChatTools, newRun, type ChatRun };
 export const MAX_CHAT_MESSAGES = 12;
@@ -374,6 +377,8 @@ export async function runChat(options: {
   reviewDeps?: ChatRun["reviewDeps"];
   /** Reads the agent switches (tests inject one). Default: getAgentFlags, Flagsmith's platform flags, cached. */
   agentFlags?: AgentFlagsReader;
+  /** Audit log store (tests inject one). Default: the app's store, none without MongoDB. Null: not logged. */
+  audit?: AuditStore;
 }): Promise<Response> {
   const { ctx, actor } = options;
   // The switches are read once for this request; actions and proposals re-read them right before they run.
@@ -382,6 +387,10 @@ export async function runChat(options: {
   const run = newRun(ctx, actor, flags);
   run.readFlags = readFlags;
   if (options.reviewDeps) run.reviewDeps = options.reviewDeps;
+  if (options.audit !== undefined) run.audit = options.audit;
+  const audit = auditOf(run);
+  // An action the user turned down in this request's last message: its audit row becomes "rejected".
+  await logRejections(audit, actor.ownerId, options.messages, ACTION_TOOL_NAMES);
   const real = sdkModel();
   const lastUser = [...options.messages].reverse().find((m) => m.role === "user");
   const question = lastUser?.parts.map((p) => (p.type === "text" ? p.text : "")).join(" ").slice(0, MAX_QUESTION) ?? "";
@@ -394,7 +403,7 @@ export async function runChat(options: {
     messages: modelMessages,
     tools,
     // Preview card for each action, and signed approval requests (a client cannot forge an approval).
-    toolApproval: buildToolApproval(actor, flags) as unknown as ToolApprovalConfiguration<ToolSet, never>,
+    toolApproval: buildToolApproval(actor, flags, audit) as unknown as ToolApprovalConfiguration<ToolSet, never>,
     experimental_toolApprovalSecret: approvalSecret(),
     stopWhen: stepCountIs(MAX_TOOL_ROUNDS),
     // A rate limit switches to the fallback model at once (sdk-model.ts); one more try at most, no long backoff.

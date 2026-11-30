@@ -17,6 +17,11 @@
  *  - agent_ship_proposals off: no PROPOSE tool.
  * Each action and proposal also re-reads the switches right before it runs, so an approval answered after the switch
  * went off is refused. An action's re-read is fresh (it skips the minute-long cache), so it sees the switch at once.
+ *
+ * Audit log (src/features/agent-activity, `run.audit`): an action's approval request writes a "proposed" row keyed by its
+ * tool call id; the approved run marks it "approved" and records the Flagsmith calls the action itself made. A real ship
+ * or undo proposal writes a "proposed" row and its id travels on the card (never to the model), so the card's click can
+ * mark it approved in the ship route. Logging never changes what a tool does or returns.
  */
 import { randomBytes } from "node:crypto";
 import { tool, type SingleToolApprovalFunction, type ToolSet } from "ai";
@@ -27,15 +32,18 @@ import { PALETTE_PRESETS } from "@/shared/lib/feel/palettes";
 import { validateAppPath, TEST_TABS } from "../app-map";
 import { COMPUTE_OPS } from "../compute";
 import { buildComponents, devTrace } from "../compose";
-import { SEGMENT_BY_NAMES, COMPONENT_NAMES, type AskToolCtx, type ComponentSpec, type RenderedComponent } from "../types";
+import { SEGMENT_BY_NAMES, COMPONENT_NAMES, type AskToolCtx, type ComponentSpec, type RenderedComponent, type ShipProposalCard, type UndoProposalCard } from "../types";
 import { ASK_TOOLS, resolveDeck } from "./tools";
 import { ACTIONS, ACTION_BY_NAME, type Done } from "./actions";
 import * as acct from "./account";
 import { getHistoryTool, getWalletTool } from "./swiper";
-import { proposeShip, proposeUndo, type ReviewDeps } from "./propose";
+import { proposeShip, proposeUndo, type ProposalOutput, type ReviewDeps } from "./propose";
 import type { AccountAskCtx } from "./account-ctx";
 import type { Actor } from "./account";
 import { AGENT_FLAGS_OFF, WRITE_ACTIONS_OFF, getAgentFlags, proposalsOffReason, proposalsOn, type AgentFlags, type AgentFlagsReader } from "./agent-flags";
+import { logProposal, logRefusal, runApprovedAction, type AuditStore } from "@/features/agent-activity/server/audit";
+import { getAgentActivityStore } from "@/features/agent-activity/server/store";
+import { resultOfChatAction } from "@/features/agent-activity/rules";
 
 /* Per-request state --------------------------------------------------------------- */
 
@@ -55,7 +63,12 @@ export interface ChatRun {
   flags: AgentFlags;
   /** Re-reads the switches right before an action or proposal runs. Tests inject; by default getAgentFlags. */
   readFlags?: AgentFlagsReader;
+  /** Where the audit log is written. Undefined: the app's store (none without MongoDB). Null: not logged. */
+  audit?: AuditStore;
 }
+
+/** The audit store for this run. */
+export const auditOf = (run: Pick<ChatRun, "audit">): AuditStore => (run.audit === undefined ? getAgentActivityStore() : run.audit);
 
 export const newRun = (ctx: ChatRun["ctx"], actor: Actor | null = null, flags: AgentFlags = AGENT_FLAGS_OFF): ChatRun => ({ ctx, actor, steps: [], extraFacts: [], counts: new Map(), flags });
 
@@ -228,6 +241,19 @@ async function proposalDeck(run: ChatRun, token: unknown): Promise<string> {
   return resolveDeck(run.ctx as AskToolCtx, wanted).id;
 }
 
+/**
+ * A real proposal (the card offers Approve or Undo ship) gets a "proposed" audit row, and the card carries its id. The
+ * model never sees it (forModel drops the card). A proposal that cannot ship or undo gets no row.
+ */
+async function withAuditId<C extends ShipProposalCard | UndoProposalCard>(run: ChatRun, userId: string, tool: string, out: ProposalOutput<C>, callId?: string): Promise<ProposalOutput<C>> {
+  const card = out.card;
+  const real = card.kind === "shipProposal" ? card.canShip : card.canUndo;
+  if (!real) return out;
+  const args = card.kind === "shipProposal" ? { deck: card.deckId, winnerKey: card.winnerKey } : { deck: card.deckId };
+  const id = await logProposal(auditOf(run), { userId, tool, callId, deckId: card.deckId, args });
+  return id ? { ...out, card: { ...card, agentActionId: id } } : out;
+}
+
 const PROPOSE_DESC: Record<(typeof PROPOSE_TOOL_NAMES)[number], string> = {
   propose_ship:
     "Propose shipping a test's winner. Code reads Flagsmith's fresh results and the decided rule, and the user sees an approval card with the chance, lift, swipers per card, the sample-ratio check and exactly what shipping changes. Changes nothing: only the user's click on Approve ships. When the test is not decided, the result says why.",
@@ -276,16 +302,16 @@ export function buildChatTools(run: ChatRun): ToolSet {
       description: PROPOSE_DESC[name],
       inputSchema: z.object({ deck }),
       toModelOutput: ({ output }) => forModel(output),
-      execute: (input: { deck?: string }) =>
+      execute: (input: { deck?: string }, options?: { toolCallId?: string }) =>
         step(run, name, input as Record<string, unknown>, async (ref) => {
           const off = proposalsOffReason(await flagsNow(run));
           if (off) throw new Error(off);
           const actor = needActor(run);
           const deckId = await proposalDeck(run, input.deck);
           const deps = await (run.reviewDeps ?? defaultReviewDeps)();
-          if (name === "propose_undo") return proposeUndo(deps, actor.ownerId, deckId);
+          if (name === "propose_undo") return withAuditId(run, actor.ownerId, name, await proposeUndo(deps, actor.ownerId, deckId), options?.toolCallId);
           // The card's numbers come from the review's own Flagsmith read; the Results payload is only a fallback.
-          return proposeShip(deps, actor.ownerId, deckId, { ref, panel: run.ctx.decks[deckId]?.payload.flagsmith });
+          return withAuditId(run, actor.ownerId, name, await proposeShip(deps, actor.ownerId, deckId, { ref, panel: run.ctx.decks[deckId]?.payload.flagsmith }), options?.toolCallId);
         }),
     });
   }
@@ -306,19 +332,28 @@ export function buildChatTools(run: ChatRun): ToolSet {
 
   // Actions: approval first (needsApproval), then the service call. The result is the only proof the model may cite.
   // None is registered in read-only mode, and each re-reads the switch (fresh, not cached) right before it runs.
+  // The audit row is marked approved as the run starts; only the service call itself runs inside the Flagsmith recorder.
   for (const def of run.flags.writeActions ? ACTIONS : []) {
     tools[def.name] = tool({
       description: `${def.description} Needs the user's approval first.`,
       inputSchema: def.input,
       needsApproval: true,
       toModelOutput: ({ output }) => forModel(output),
-      async execute(input): Promise<{ ok: true; done: Done } | { ok: false; error: string }> {
-        try {
-          if (!(await flagsNow(run, true)).writeActions) throw new Error(WRITE_ACTIONS_OFF);
-          return { ok: true, done: await def.run(input as Record<string, unknown>, needActor(run)) };
-        } catch (error) {
-          return { ok: false, error: error instanceof Error ? error.message : "That did not work." };
-        }
+      execute(input, options): Promise<{ ok: true; done: Done } | { ok: false; error: string }> {
+        return runApprovedAction(
+          auditOf(run),
+          { userId: run.actor?.ownerId, tool: def.name, callId: options?.toolCallId, args: input },
+          async (record): Promise<{ ok: true; done: Done } | { ok: false; error: string }> => {
+            try {
+              if (!(await flagsNow(run, true)).writeActions) throw new Error(WRITE_ACTIONS_OFF);
+              const actor = needActor(run);
+              return { ok: true, done: await record(() => def.run(input as Record<string, unknown>, actor)) };
+            } catch (error) {
+              return { ok: false, error: error instanceof Error ? error.message : "That did not work." };
+            }
+          },
+          { result: resultOfChatAction },
+        );
       },
     });
   }
@@ -344,18 +379,28 @@ export function buildChatTools(run: ChatRun): ToolSet {
 /**
  * For each action: the preview the user sees, built by code from their own data. A failed preview denies the call (the model
  * is told why). In read-only mode every action is denied, including an approval answered before the switch went off.
+ * Each approval request writes a "proposed" audit row keyed by its tool call id (one row per call: this function runs
+ * again when the user answers, and the row is reused). The SDK runs it again only for an answer the user approved, so
+ * a call denied here that already has an open row was approved by the user and refused now: the row records that.
  */
-export function buildToolApproval(actor: Actor, flags: AgentFlags = AGENT_FLAGS_OFF): Record<string, SingleToolApprovalFunction<never, never, never>> {
+export function buildToolApproval(actor: Actor, flags: AgentFlags = AGENT_FLAGS_OFF, audit: AuditStore = null): Record<string, SingleToolApprovalFunction<never, never, never>> {
   const out: Record<string, SingleToolApprovalFunction<never, never, never>> = {};
   for (const def of ACTIONS) {
-    out[def.name] = (async (input: unknown) => {
-      if (!flags.writeActions) return { type: "denied" as const, reason: WRITE_ACTIONS_OFF };
+    out[def.name] = (async (input: unknown, options?: { toolCallId?: string }) => {
+      const deny = async (reason: string) => {
+        await logRefusal(audit, { userId: actor.ownerId, tool: def.name, callId: options?.toolCallId, reason });
+        return { type: "denied" as const, reason };
+      };
+      if (!flags.writeActions) return deny(WRITE_ACTIONS_OFF);
+      let reason: string;
       try {
         const preview = await ACTION_BY_NAME[def.name].preview(input as Record<string, unknown>, actor);
-        return { type: "user-approval" as const, reason: JSON.stringify(preview) };
+        reason = JSON.stringify(preview);
       } catch (error) {
-        return { type: "denied" as const, reason: error instanceof Error ? error.message : "That cannot be done." };
+        return deny(error instanceof Error ? error.message : "That cannot be done.");
       }
+      await logProposal(audit, { userId: actor.ownerId, tool: def.name, callId: options?.toolCallId, args: input, reuse: true });
+      return { type: "user-approval" as const, reason };
     }) as unknown as SingleToolApprovalFunction<never, never, never>;
   }
   return out;

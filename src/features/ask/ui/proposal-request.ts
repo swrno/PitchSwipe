@@ -7,6 +7,9 @@
  * Cards come back from saved chats with the numbers they were proposed with, so a card offers its button only while
  * it is fresh (isFresh), and a ship card re-checks the review route, read only, inside the click before it posts
  * (shipStaleReason). An out-of-date card asks again instead.
+ *
+ * A card with an audit id (agentActionId, agent-activity) sends it with the click, so the route can mark that proposal
+ * approved; "Not now" turns it down through POST /api/agent-actions/[id]/reject, also only for a real click.
  */
 import type { ReviewView } from "@/features/assistant/types";
 
@@ -21,7 +24,7 @@ export interface UserClick {
 export interface ProposalRequest {
   method: "POST";
   url: string;
-  body?: { approve: true; winnerKey: string };
+  body?: { approve: true; winnerKey: string; agentActionId?: string } | { agentActionId: string };
 }
 
 /** Same path as the ship dialog's deckApi (src/features/assistant/ui/api.ts). GET on it is the read-only review. */
@@ -53,15 +56,30 @@ export function shipStaleReason(card: Pick<ShipProposalCard, "winnerKey">, revie
 const isUserClick = (click: UserClick | null | undefined): boolean => !!click && click.type === "click" && click.isTrusted === true;
 
 /** POST /api/decks/[id]/ship with { approve: true, winnerKey } — only for a user's click on a card that can ship. */
-export function shipRequestFor(card: Pick<ShipProposalCard, "kind" | "deckId" | "canShip" | "winnerKey">, click: UserClick | null | undefined): ProposalRequest | null {
+export function shipRequestFor(card: Pick<ShipProposalCard, "kind" | "deckId" | "canShip" | "winnerKey" | "agentActionId">, click: UserClick | null | undefined): ProposalRequest | null {
   if (!isUserClick(click)) return null;
   if (card.kind !== "shipProposal" || !card.canShip || !card.winnerKey || !card.deckId) return null;
-  return { method: "POST", url: shipUrl(card.deckId), body: { approve: true, winnerKey: card.winnerKey } };
+  const audit = card.agentActionId ? { agentActionId: card.agentActionId } : {};
+  return { method: "POST", url: shipUrl(card.deckId), body: { approve: true, winnerKey: card.winnerKey, ...audit } };
 }
 
 /** POST /api/decks/[id]/ship/undo — only for a user's click on a card that can undo. */
-export function undoRequestFor(card: Pick<UndoProposalCard, "kind" | "deckId" | "canUndo">, click: UserClick | null | undefined): ProposalRequest | null {
+export function undoRequestFor(card: Pick<UndoProposalCard, "kind" | "deckId" | "canUndo" | "agentActionId">, click: UserClick | null | undefined): ProposalRequest | null {
   if (!isUserClick(click)) return null;
   if (card.kind !== "undoProposal" || !card.canUndo || !card.deckId) return null;
-  return { method: "POST", url: `${shipUrl(card.deckId)}/undo` };
+  return { method: "POST", url: `${shipUrl(card.deckId)}/undo`, ...(card.agentActionId ? { body: { agentActionId: card.agentActionId } } : {}) };
+}
+
+/**
+ * POST /api/agent-actions/[id]/reject — "Not now" on a card that could ship or undo and has an audit id, only for a
+ * user's click. It only marks the proposal turned down; it changes no test or flag.
+ */
+export function rejectRequestFor(
+  card: { kind: ShipProposalCard["kind"] | UndoProposalCard["kind"]; agentActionId?: string; canShip?: boolean; canUndo?: boolean },
+  click: UserClick | null | undefined,
+): ProposalRequest | null {
+  if (!isUserClick(click) || !card.agentActionId) return null;
+  const open = card.kind === "shipProposal" ? card.canShip === true : card.kind === "undoProposal" ? card.canUndo === true : false;
+  if (!open) return null;
+  return { method: "POST", url: `/api/agent-actions/${encodeURIComponent(card.agentActionId)}/reject` };
 }

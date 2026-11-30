@@ -77,6 +77,7 @@ export function breadcrumbFor(pathname: string): Crumb[] | null {
     case "appearance":
       return [SETTINGS_CRUMB, { label: "Appearance" }];
     case "settings":
+      if (b === "agent-activity") return [SETTINGS_CRUMB, { label: "Agent activity" }];
       return b === "plan" ? [SETTINGS_CRUMB, { label: "Plan" }] : [{ label: "Settings" }];
     case "products":
       if (!b) return [{ label: "Products" }];

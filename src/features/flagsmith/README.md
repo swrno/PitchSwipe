@@ -66,6 +66,10 @@ node --env-file=.env --import ./scripts/register-ts.mjs scripts/flagsmith-agent-
 
 The script creates a feature only when the project has none with that name. `--set` changes only the enabled state in the environment that `NEXT_PUBLIC_FLAGSMITH_ENV_KEY` names (`PATCH environments/{e}/featurestates/{id}/ {feature, enabled}`), and refuses multivariate (deck) flags and archived features. At the end it prints what the app's own read returns. Switching a flag in the Flagsmith dashboard has the same effect.
 
+## Call recorder (agent audit log)
+
+`server/recorder.ts` notes Flagsmith HTTP calls for the Agent activity page (`src/features/agent-activity`). `runWithFlagsmithRecorder(fn)` runs `fn` in an AsyncLocalStorage scope; `FlagsmithAdmin.call` and the client's `call` and `postEvents` report `{ method, endpoint, status, ms, at }` to the scope they run in. The endpoint has no origin, the environment key is `{e}`, and any key-like segment or query value (or an exact known key) is `{key}` (rules in `redact.ts`, which also has `redactText` for stored error text: a `FlagsmithApiError` message repeats the admin path and its key). A scope lists at most 50 calls; later ones are counted in `dropped`, never silently lost. Outside a scope nothing is recorded and the call is the plain request. Recording never throws and never changes a call: the same response comes back, and a failed call throws its own error (noted with status 0 when no response came back). Only the approved step of an agent action, and a ship or undo clicked on an Ask PitchSwipe card, run inside a recorder. `tests/recorder.test.ts` covers the scope, redaction and pass-through.
+
 ## Flow and the call each step sends
 
 **1. Publish** (`launchDeckExperiment`, called from `onDeckPublished`):

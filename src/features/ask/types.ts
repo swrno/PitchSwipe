@@ -110,6 +110,8 @@ export interface ShipProposalCard {
   reasons: string[];
   /** "Approve and ship B" */
   confirmLabel: string;
+  /** The audit row of this proposal (agent-activity). Sent back with the Approve click; the ship route checks it is the user's own. */
+  agentActionId?: string;
 }
 
 /** The approval card the propose_undo tool returns. Only a click on "Undo ship" calls POST /api/decks/[id]/ship/undo. */
@@ -133,6 +135,8 @@ export interface UndoProposalCard {
   changes: string[];
   reasons: string[];
   confirmLabel: string;
+  /** The audit row of this proposal (agent-activity). Sent back with the Undo click; the undo route checks it is the user's own. */
+  agentActionId?: string;
 }
 
 /** Cards the account tools return. Every number is already display text made by code from tool data. */

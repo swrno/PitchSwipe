@@ -296,6 +296,18 @@ export function PlanSkeleton() {
   );
 }
 
+/** Settings > Agent activity: intro line, totals, the watcher card and the action list. */
+export function AgentActivitySkeleton() {
+  return (
+    <SkeletonRegion label="agent activity" className="space-y-6">
+      <SkeletonText lines={1} className="max-w-xl" />
+      <SkeletonKpiRow count={4} />
+      <SkeletonCard><SkeletonText lines={2} /></SkeletonCard>
+      <Card className="px-4"><SkeletonList rows={4} avatar="none" /></Card>
+    </SkeletonRegion>
+  );
+}
+
 /** Ask panel: an assistant bubble, a user bubble and a pending reply. */
 export function AskMessagesSkeleton() {
   return (

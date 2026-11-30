@@ -5,6 +5,7 @@
 import { eventsEndpoint, requireEnvironmentKey, type FlagsmithConfig } from "./config";
 import { FlagsmithApiError } from "../errors";
 import type { HttpClient } from "./http";
+import { timeFlagsmithCall } from "./recorder";
 
 export type SwipeSource = "feed" | "link";
 export type FlagsmithEventName = "reward_claim" | "answer_positive";
@@ -117,12 +118,13 @@ export class FlagsmithClient {
 
   private async call(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
     const key = requireEnvironmentKey(this.config);
-    const response = await this.http({
+    // Noted only inside an agent-audit recorder scope (recorder.ts); otherwise this is the plain request.
+    const response = await timeFlagsmithCall(
       method,
-      url: `${this.config.apiUrl}${path}`,
-      headers: { "X-Environment-Key": key },
-      body,
-    });
+      path,
+      () => this.http({ method, url: `${this.config.apiUrl}${path}`, headers: { "X-Environment-Key": key }, body }),
+      [key],
+    );
     if (response.status < 200 || response.status >= 300) {
       throw new FlagsmithApiError(method, path, response.status, response.json);
     }
@@ -162,7 +164,7 @@ export class FlagsmithClient {
   private async postEvents(events: EventBody[]): Promise<TrackEventResult> {
     const key = requireEnvironmentKey(this.config);
     const url = eventsEndpoint(this.config);
-    const response = await this.http({ method: "POST", url, headers: { "X-Environment-Key": key }, body: { events } });
+    const response = await timeFlagsmithCall("POST", url, () => this.http({ method: "POST", url, headers: { "X-Environment-Key": key }, body: { events } }), [key]);
     const json = response.json;
     const counted = isObj(json) && typeof json.accepted === "number";
     const rejected = isObj(json) && Array.isArray(json.rejected) ? json.rejected : [];

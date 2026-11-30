@@ -12,7 +12,7 @@ import { plural } from "@/shared/lib/plural";
 import { cn } from "@/shared/lib/utils";
 
 import { notifyShipChanged, openAsk, reviewRequest, undoReviewRequest } from "./ask-events";
-import { isFresh, shipRequestFor, shipStaleReason, shipUrl, undoRequestFor, type ProposalRequest } from "./proposal-request";
+import { isFresh, rejectRequestFor, shipRequestFor, shipStaleReason, shipUrl, undoRequestFor, type ProposalRequest } from "./proposal-request";
 
 /**
  * Approval cards for the chat's propose_ship and propose_undo tools. The tool changed nothing; these cards draw what
@@ -20,6 +20,8 @@ import { isFresh, shipRequestFor, shipStaleReason, shipUrl, undoRequestFor, type
  * that click, see proposal-request.ts) to the same routes the ship dialog uses; a ship card first re-reads the review
  * route (read only) and stops if the test changed. A card older than a few minutes (one restored from a saved chat,
  * say) asks again instead of offering its button. What the route answers is shown as it came back.
+ * A card with an audit id sends it with Approve or Undo ship, and "Not now" records the proposal as turned down
+ * (agent-activity); neither changes what the buttons do.
  */
 
 type Phase<T> =
@@ -55,9 +57,22 @@ function useNow(everyMs = 30_000): number {
   return now;
 }
 
+type ClickEvent = React.MouseEvent<HTMLButtonElement>;
+
 function useProposalRequest<T>(deckId: string) {
   const router = useRouter();
   const [phase, setPhase] = React.useState<Phase<T>>({ kind: "idle" });
+  const answered = React.useRef(false);
+  /**
+   * "Not now": hides the card and, once, records the proposal as turned down in the audit log (built from this click;
+   * a card without an audit id sends nothing). The log is best effort: a failed write changes nothing on screen.
+   */
+  const notNow = (req: ProposalRequest | null) => {
+    setPhase({ kind: "dismissed" });
+    if (!req || answered.current) return;
+    answered.current = true;
+    void assistantJson(req.method, req.url).catch(() => {});
+  };
   /** Sends a request built from the user's click. `recheck` (read only) runs first and may stop it with a reason. */
   const send = async (req: ProposalRequest | null, recheck?: () => Promise<string | null>) => {
     if (!req) return;
@@ -76,7 +91,7 @@ function useProposalRequest<T>(deckId: string) {
       setPhase({ kind: "error", message: e instanceof Error ? e.message : "That did not work. Try again." });
     }
   };
-  return { phase, setPhase, send };
+  return { phase, setPhase, send, notNow };
 }
 
 function Tag({ tone, children }: { tone: "accent" | "muted"; children: React.ReactNode }) {
@@ -125,7 +140,7 @@ function CardRow({ r }: { r: ProposalCardRow }) {
   );
 }
 
-function Buttons({ busy, confirmLabel, busyLabel, onNotNow, onConfirm }: { busy: boolean; confirmLabel: string; busyLabel: string; onNotNow: () => void; onConfirm: (e: React.MouseEvent<HTMLButtonElement>) => void }) {
+function Buttons({ busy, confirmLabel, busyLabel, onNotNow, onConfirm }: { busy: boolean; confirmLabel: string; busyLabel: string; onNotNow: (e: ClickEvent) => void; onConfirm: (e: ClickEvent) => void }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-2">
       <button type="button" disabled={busy} onClick={onNotNow} className={cn(buttonVariants({ variant: "outline" }), "w-full px-3 disabled:opacity-50")}>
@@ -165,7 +180,7 @@ function ErrorLine({ message }: { message: string }) {
 }
 
 /** An out-of-date card: what is old, and "Check again", which asks the chat for a new card (it changes nothing). */
-function Stale({ message, onNotNow, onCheckAgain }: { message: string; onNotNow: () => void; onCheckAgain: () => void }) {
+function Stale({ message, onNotNow, onCheckAgain }: { message: string; onNotNow: (e: ClickEvent) => void; onCheckAgain: () => void }) {
   return (
     <>
       <p role="status" className="rounded-xl bg-muted px-3 py-2.5 text-sm text-muted-foreground">
@@ -178,7 +193,8 @@ function Stale({ message, onNotNow, onCheckAgain }: { message: string; onNotNow:
 
 /** propose_ship: Flagsmith's numbers, what shipping changes, and Approve / Not now. */
 export function ShipProposal({ c }: { c: ShipProposalCard }) {
-  const { phase, setPhase, send } = useProposalRequest<ShippedView>(c.deckId);
+  const { phase, setPhase, send, notNow } = useProposalRequest<ShippedView>(c.deckId);
+  const onNotNow = (e: ClickEvent) => notNow(rejectRequestFor(c, e.nativeEvent));
   const now = useNow();
   if (phase.kind === "dismissed") return <Dismissed text="Not shipped. Nothing changed." onShow={() => setPhase({ kind: "idle" })} />;
   if (phase.kind === "done") {
@@ -209,7 +225,7 @@ export function ShipProposal({ c }: { c: ShipProposalCard }) {
   const busy = phase.kind === "busy";
   const stale = phase.kind === "stale" ? phase.message : c.canShip && !busy && !isFresh(c.readAt, now) ? staleText(c.readAt, "ship") : null;
   const checkedAt = clock(c.readAt);
-  const approve = (e: React.MouseEvent<HTMLButtonElement>) => {
+  const approve = (e: ClickEvent) => {
     // Built from this click, before anything else runs; a card that went old meanwhile stops here.
     const req = shipRequestFor(c, e.nativeEvent);
     if (!req) return;
@@ -253,11 +269,11 @@ export function ShipProposal({ c }: { c: ShipProposalCard }) {
       {c.canShip && stale ? (
         <Stale
           message={stale}
-          onNotNow={() => setPhase({ kind: "dismissed" })}
+          onNotNow={onNotNow}
           onCheckAgain={() => openAsk(reviewRequest({ deckId: c.deckId, label: `${c.productName} ${c.title}` }))}
         />
       ) : c.canShip ? (
-        <Buttons busy={busy} confirmLabel={c.confirmLabel} busyLabel="Shipping..." onNotNow={() => setPhase({ kind: "dismissed" })} onConfirm={approve} />
+        <Buttons busy={busy} confirmLabel={c.confirmLabel} busyLabel="Shipping..." onNotNow={onNotNow} onConfirm={approve} />
       ) : (
         <p className="text-xs text-muted-foreground">Nothing was changed.</p>
       )}
@@ -267,7 +283,8 @@ export function ShipProposal({ c }: { c: ShipProposalCard }) {
 
 /** propose_undo: what switching back changes, and Undo ship / Not now. */
 export function UndoProposal({ c }: { c: UndoProposalCard }) {
-  const { phase, setPhase, send } = useProposalRequest<{ undone?: boolean }>(c.deckId);
+  const { phase, setPhase, send, notNow } = useProposalRequest<{ undone?: boolean }>(c.deckId);
+  const onNotNow = (e: ClickEvent) => notNow(rejectRequestFor(c, e.nativeEvent));
   const now = useNow();
   if (phase.kind === "dismissed") return <Dismissed text="Not undone. Nothing changed." onShow={() => setPhase({ kind: "idle" })} />;
   if (phase.kind === "done") {
@@ -284,7 +301,7 @@ export function UndoProposal({ c }: { c: UndoProposalCard }) {
   const busy = phase.kind === "busy";
   const stale = phase.kind === "stale" ? phase.message : c.canUndo && !busy && !isFresh(c.readAt, now) ? staleText(c.readAt, "undo") : null;
   const checkedAt = clock(c.readAt);
-  const undo = (e: React.MouseEvent<HTMLButtonElement>) => {
+  const undo = (e: ClickEvent) => {
     const req = undoRequestFor(c, e.nativeEvent);
     if (!req) return;
     if (!isFresh(c.readAt, Date.now())) {
@@ -314,11 +331,11 @@ export function UndoProposal({ c }: { c: UndoProposalCard }) {
       {c.canUndo && stale ? (
         <Stale
           message={stale}
-          onNotNow={() => setPhase({ kind: "dismissed" })}
+          onNotNow={onNotNow}
           onCheckAgain={() => openAsk(undoReviewRequest({ deckId: c.deckId, label: `${c.productName} ${c.title}` }))}
         />
       ) : c.canUndo ? (
-        <Buttons busy={busy} confirmLabel={c.confirmLabel} busyLabel="Switching back..." onNotNow={() => setPhase({ kind: "dismissed" })} onConfirm={undo} />
+        <Buttons busy={busy} confirmLabel={c.confirmLabel} busyLabel="Switching back..." onNotNow={onNotNow} onConfirm={undo} />
       ) : (
         <p className="text-xs text-muted-foreground">Nothing was changed.</p>
       )}

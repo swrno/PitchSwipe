@@ -57,6 +57,8 @@ Sections 7, 8 and 9.4 (Flagsmith API details for ship-the-winner).
 | `assistantEvents` | `deckId`, `type` (checked, decided, approved, shipped, undone), `chanceBest` per card, `swipers`, `checksPassed`, `createdAt` |
 | `wallets` (demo earnings in the hackathon) | `userId`, `balance`, `entries[]` (`deckId`, `amount`, `swipeCount`, `createdAt`) |
 | `credits` (after hackathon) | `ownerId`, `decksLeft`, `purchases[]` |
+| `agentActions` (agent audit log) | `userId`, `deckId`, `tool`, `callId`, `args` (secret-looking keys dropped, size capped), `status` (proposed, approved, rejected), `proposedAt`, `approvedAt`, `rejectedAt`, `result` (`ok`, `summary`, `error`), `flagsmithCalls[]` (`method`, `endpoint` with keys redacted, `status`, `ms`, `at`; at most 50 listed), `flagsmithCallsDropped` (calls made after the list was full), `flagsmithMs` (absent when calls were dropped), `totalMs` (approval to done), `followsId` (a later answer on the same ship or undo card), `createdAt`, `updatedAt`. Error text is stored with keys redacted. Deleted with the account |
+| `watcherRuns` | `startedAt`, `finishedAt`, `ms`, `decks` (watchable this run), `checked`, `decided` (alerts raised this run), `errors`, `failed` |
 
 
 ### 8.3 Routes
@@ -79,6 +81,8 @@ Sections 7, 8 and 9.4 (Flagsmith API details for ship-the-winner).
 | `/api/wallet` | Demo earnings in the hackathon; withdrawal requests later |
 | `/api/results/[deckId]` | Cached Flagsmith results, refreshed at most every 5 minutes |
 | `/api/decks/[id]/ship` | After the founder approves: ends the Flagsmith experiment and sets the flag to serve the winning card to 100% |
+| `/api/decks/[id]/ship/undo` | After the founder clicks Undo ship: serves the control card again; the experiment stays completed |
+| `/api/agent-actions`, `/api/agent-actions/[id]/reject` | The founder's own agent audit log (Settings > Agent activity, `/settings/agent-activity`); "Not now" on an Ask PitchSwipe ship or undo card. Neither changes a test or a flag |
 | `/api/export` | Builds the chosen downloads (PDF report, Excel or CSV summary, per-swipe CSV, waitlist CSV) for a deck or a product; returns one file or a .zip |
 
 

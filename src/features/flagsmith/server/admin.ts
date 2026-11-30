@@ -25,6 +25,7 @@ import {
 } from "../errors";
 import { defaultHypothesis } from "../hypothesis";
 import type { HttpClient } from "./http";
+import { timeFlagsmithCall } from "./recorder";
 import {
   CONTROL_VARIANT_KEY,
   expectedSharesFor,
@@ -225,12 +226,19 @@ export class FlagsmithAdmin {
 
   private async call(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<unknown> {
     const cfg = this.cfg();
-    const response = await this.http({
+    // Noted only inside an agent-audit recorder scope (recorder.ts); otherwise this is the plain request.
+    const response = await timeFlagsmithCall(
       method,
-      url: `${cfg.apiUrl}${path}`,
-      headers: { Authorization: `${cfg.authScheme} ${cfg.adminKey}` },
-      body,
-    });
+      path,
+      () =>
+        this.http({
+          method,
+          url: `${cfg.apiUrl}${path}`,
+          headers: { Authorization: `${cfg.authScheme} ${cfg.adminKey}` },
+          body,
+        }),
+      [cfg.environmentKey, cfg.adminKey],
+    );
     if (response.status < 200 || response.status >= 300) {
       throw new FlagsmithApiError(method, path, response.status, response.json);
     }
